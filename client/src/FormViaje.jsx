@@ -1,14 +1,14 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api } from './api.js';
-import { CampoDireccion, CampoChofer } from './Campos.jsx';
+import { CampoDireccion, CampoMovil } from './Campos.jsx';
 import { parsearHora, proximaOcurrencia } from '../../shared/turnos.js';
 import { horaConDia } from './formato.js';
 import { urlWhatsApp, IconoWhatsApp } from './TelefonoWhatsApp.jsx';
 
-/** Formulario de nuevo viaje: Teléfono → (Nombre) → Dirección → Chofer → Programado → Enter guarda o Filtra. */
+/** Formulario de nuevo viaje: Teléfono → (Nombre) → Dirección → Móvil → Programado → Enter guarda o Filtra. */
 const FormViaje = forwardRef(function FormViaje(
   {
-    choferes,
+    moviles = [],
     minutosAviso = 5,
     mostrarNombre = true,
     onGuardado,
@@ -23,9 +23,9 @@ const FormViaje = forwardRef(function FormViaje(
   const [telefono, setTelefono] = useState('');
   const [nombre, setNombre] = useState('');
   const [direccion, setDireccion] = useState('');
-  const [choferId, setChoferId] = useState(null);
-  const [choferTexto, setChoferTexto] = useState('');
-  const [choferTocado, setChoferTocado] = useState(false);
+  const [movilId, setMovilId] = useState(null);
+  const [movilTexto, setMovilTexto] = useState('');
+  const [movilTocado, setMovilTocado] = useState(false);
   const [hora, setHora] = useState('');
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
@@ -33,7 +33,7 @@ const FormViaje = forwardRef(function FormViaje(
   const telRef = useRef(null);
   const nombreRef = useRef(null);
   const dirRef = useRef(null);
-  const choferRef = useRef(null);
+  const movilRef = useRef(null);
   const horaRef = useRef(null);
   const editadoManualRef = useRef(false);
 
@@ -41,9 +41,9 @@ const FormViaje = forwardRef(function FormViaje(
     setTelefono('');
     setNombre('');
     setDireccion('');
-    setChoferId(null);
-    setChoferTexto('');
-    setChoferTocado(false);
+    setMovilId(null);
+    setMovilTexto('');
+    setMovilTocado(false);
     setHora('');
     setError('');
     editadoManualRef.current = false;
@@ -60,17 +60,17 @@ const FormViaje = forwardRef(function FormViaje(
     limpiar: () => limpiarFiltro(),
   }));
 
-  const vacio = !telefono && !nombre && !direccion && !choferId && !hora && !choferTocado;
+  const vacio = !telefono && !nombre && !direccion && !movilId && !hora && !movilTocado;
   useEffect(() => { onVacioCambio?.(vacio); }, [vacio, onVacioCambio]);
 
-  // Si el chofer elegido deja de estar en el turno, se limpia.
+  // Si el móvil elegido deja de estar en el turno, se limpia.
   useEffect(() => {
-    if (choferId && !choferes.some((c) => c.id === choferId)) {
-      setChoferId(null);
-      setChoferTexto('');
-      setChoferTocado(false);
+    if (movilId && !moviles.some((m) => m.id === movilId)) {
+      setMovilId(null);
+      setMovilTexto('');
+      setMovilTocado(false);
     }
-  }, [choferes, choferId]);
+  }, [moviles, movilId]);
 
   // Sugerir nombre automáticamente si el teléfono ya tenía un nombre registrado previamente
   useEffect(() => {
@@ -104,7 +104,7 @@ const FormViaje = forwardRef(function FormViaje(
           telefono,
           nombreCliente: nombre,
           direccion,
-          choferId,
+          movilId,
           horaProgramada: hora,
         },
       });
@@ -123,7 +123,7 @@ const FormViaje = forwardRef(function FormViaje(
       telefono.trim() ||
       nombre.trim() ||
       direccion.trim() ||
-      choferTocado ||
+      movilTocado ||
       hora.trim()
     );
 
@@ -137,9 +137,9 @@ const FormViaje = forwardRef(function FormViaje(
       telefono: telefono.trim(),
       nombre: nombre.trim(),
       direccion: direccion.trim(),
-      choferId,
-      choferTexto: choferTexto.trim(),
-      choferTocado,
+      movilId,
+      movilTexto: movilTexto.trim(),
+      movilTocado,
       hora: hora.trim(),
     });
   }
@@ -235,20 +235,20 @@ const FormViaje = forwardRef(function FormViaje(
             valor={direccion}
             onCambio={setDireccion}
             telefono={telefono.replace(/\D/g, '')}
-            onListo={() => choferRef.current?.focus()}
+            onListo={() => movilRef.current?.focus()}
           />
         </label>
 
         <label className="campo campo-chofer">
-          <span>Chofer</span>
-          <CampoChofer
-            ref={choferRef}
-            choferes={choferes}
-            choferId={choferId}
+          <span>Móvil</span>
+          <CampoMovil
+            ref={movilRef}
+            moviles={moviles}
+            movilId={movilId}
             onCambio={(id, textoNombre) => {
-              setChoferId(id);
-              setChoferTexto(textoNombre ?? '');
-              setChoferTocado(true);
+              setMovilId(id);
+              setMovilTexto(textoNombre ?? '');
+              setMovilTocado(true);
             }}
             onListo={() => horaRef.current?.focus()}
           />
@@ -334,7 +334,7 @@ const FormViaje = forwardRef(function FormViaje(
         ) : programado ? (
           programadaPara ? (
             <span className="info">
-              ⏰ Programado para las <b>{horaConDia(programadaPara)}</b> (aviso previo: {minutosAviso} min antes). Podés asignar chofer ahora o más tarde.
+              ⏰ Programado para las <b>{horaConDia(programadaPara)}</b> (aviso previo: {minutosAviso} min antes). Podés asignar móvil ahora o más tarde.
             </span>
           ) : (
             <span className="error">Hora inválida (ej: 1830, 9, 0130)</span>
@@ -342,7 +342,7 @@ const FormViaje = forwardRef(function FormViaje(
         ) : (
           <span className="ayuda">
             <kbd>Tab</kbd> usar sugerencia · <kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Enter</kbd> siguiente / guardar ·
-            chofer por defecto: <b>Sin asignar</b>
+            móvil por defecto: <b>Sin asignar</b>
           </span>
         )}
         {modoFiltro ? (

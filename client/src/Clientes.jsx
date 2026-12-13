@@ -28,6 +28,7 @@ export default function Clientes({ socket }) {
   const [telefono, setTelefono] = useState('');
   const [nombre, setNombre] = useState('');
   const [destino, setDestino] = useState('');
+  const [movilId, setMovilId] = useState('');
   const [chofer, setChofer] = useState('');
   const [choferId, setChoferId] = useState('');
   const [operador, setOperador] = useState('');
@@ -44,6 +45,7 @@ export default function Clientes({ socket }) {
   // Vista de estadísticas: 'dia' | 'mes' | 'anio' | 'ranking'
   const [vistaStats, setVistaStats] = useState('dia');
 
+  const [movilesLista, setMovilesLista] = useState([]);
   const [choferesLista, setChoferesLista] = useState([]);
   const [datos, setDatos] = useState(null);
   const [cargando, setCargando] = useState(true);
@@ -51,6 +53,9 @@ export default function Clientes({ socket }) {
   const [viajeFichaId, setViajeFichaId] = useState(null);
 
   useEffect(() => {
+    api('/moviles')
+      .then(setMovilesLista)
+      .catch(() => {});
     api('/choferes')
       .then(setChoferesLista)
       .catch(() => {});
@@ -64,6 +69,7 @@ export default function Clientes({ socket }) {
       if (telefono.trim()) params.set('telefono', telefono.trim());
       if (nombre.trim()) params.set('nombre', nombre.trim());
       if (destino.trim()) params.set('destino', destino.trim());
+      if (movilId) params.set('movilId', movilId);
       if (choferId) params.set('choferId', choferId);
       else if (chofer.trim()) params.set('chofer', chofer.trim());
       if (operador.trim()) params.set('operador', operador.trim());
@@ -86,6 +92,7 @@ export default function Clientes({ socket }) {
     telefono,
     nombre,
     destino,
+    movilId,
     chofer,
     choferId,
     operador,
@@ -118,6 +125,7 @@ export default function Clientes({ socket }) {
     setTelefono('');
     setNombre('');
     setDestino('');
+    setMovilId('');
     setChofer('');
     setChoferId('');
     setOperador('');
@@ -134,6 +142,7 @@ export default function Clientes({ socket }) {
     telefono ||
     nombre ||
     destino ||
+    movilId ||
     chofer ||
     choferId ||
     operador ||
@@ -153,13 +162,14 @@ export default function Clientes({ socket }) {
       'N°',
       'Hora inicio',
       'Asignado',
+      'Móvil',
       'Chofer',
       'Estado',
       'Teléfono',
       'Cliente',
       'Destino',
       'Operador',
-      'Estado',
+      'Condición',
     ];
     const filas = datos.viajes.map((v) => [
       v.fecha_turno,
@@ -167,6 +177,7 @@ export default function Clientes({ socket }) {
       v.numero != null ? (v.numero_formateado || formatearNumeroViaje(v.numero, v.tipo_turno)) : '',
       v.hora_toma ? hora(v.hora_toma) : '',
       v.hora_asignacion || v.hora_fin ? hora(v.hora_asignacion || v.hora_fin) : '',
+      `"${(v.movil || 'Sin asignar').replace(/"/g, '""')}"`,
       `"${(v.chofer || 'Sin asignar').replace(/"/g, '""')}"`,
       v.hora_avisado ? hora(v.hora_avisado) : '',
       `"${v.telefono || ''}"`,
@@ -192,6 +203,7 @@ export default function Clientes({ socket }) {
     clientes_unicos: 0,
     destinos_unicos: 0,
     choferes_unicos: 0,
+    moviles_unicos: 0,
   };
   const stats = datos?.estadisticas || {
     porDia: [],
@@ -200,6 +212,7 @@ export default function Clientes({ socket }) {
     topClientes: [],
     topDestinos: [],
     topChoferes: [],
+    topMoviles: [],
   };
   const viajes = datos?.viajes || [];
 
@@ -264,6 +277,21 @@ export default function Clientes({ socket }) {
           </label>
 
           <label className="campo">
+            <span>Móvil (coche)</span>
+            <select
+              value={movilId}
+              onChange={(e) => setMovilId(e.target.value)}
+            >
+              <option value="">Todos los móviles</option>
+              {movilesLista.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.nombre} {!m.activo ? '(Inactivo)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="campo">
             <span>Chofer (selector)</span>
             <select
               value={choferId}
@@ -282,10 +310,10 @@ export default function Clientes({ socket }) {
           </label>
 
           <label className="campo">
-            <span>Chofer (texto)</span>
+            <span>Móvil o Chofer (texto)</span>
             <input
               type="text"
-              placeholder="Buscar nombre o móvil..."
+              placeholder="Buscar móvil o chofer..."
               value={chofer}
               onChange={(e) => {
                 setChofer(e.target.value);
@@ -379,9 +407,9 @@ export default function Clientes({ socket }) {
           <span className="kpi-sub">Direcciones visitadas</span>
         </div>
         <div className="tarjeta kpi-card">
-          <span className="kpi-titulo">Choferes con Viajes</span>
-          <b className="kpi-valor">{resumen.choferes_unicos}</b>
-          <span className="kpi-sub">Móviles que intervinieron</span>
+          <span className="kpi-titulo">Móviles / Choferes</span>
+          <b className="kpi-valor">{resumen.moviles_unicos ?? 0} / {resumen.choferes_unicos}</b>
+          <span className="kpi-sub">Coches y choferes con viajes</span>
         </div>
       </section>
 
@@ -661,7 +689,43 @@ export default function Clientes({ socket }) {
             </div>
 
             <div className="bloque-ranking">
-              <h4>🚕 Viajes por Chofer</h4>
+              <h4>🚕 Viajes por Móvil</h4>
+              {(!stats.topMoviles || stats.topMoviles.length === 0) ? (
+                <p className="vacio">Sin móviles registrados.</p>
+              ) : (
+                <table className="tabla-viajes">
+                  <thead>
+                    <tr>
+                      <th>Móvil</th>
+                      <th>Clientes</th>
+                      <th>Viajes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stats.topMoviles.map((mv) => (
+                      <tr key={mv.movil_id || mv.movil}>
+                        <td>
+                          <button
+                            className="btn-texto-filtrable"
+                            title="Click para filtrar por este móvil"
+                            onClick={() => {
+                              if (mv.movil_id) setMovilId(String(mv.movil_id));
+                            }}
+                          >
+                            {mv.movil}
+                          </button>
+                        </td>
+                        <td>{mv.clientes_unicos}</td>
+                        <td><b>{mv.realizados}</b></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="bloque-ranking">
+              <h4>👤 Viajes por Chofer</h4>
               {stats.topChoferes.length === 0 ? (
                 <p className="vacio">Sin choferes registrados.</p>
               ) : (
@@ -727,7 +791,7 @@ export default function Clientes({ socket }) {
                 <th className="col-num">N°</th>
                 <th className="col-hora">Hora Inicio</th>
                 <th className="col-fin">Asignado</th>
-                <th>Chofer</th>
+                <th>Móvil / Chofer</th>
                 <th className="col-avisado">Estado</th>
                 <th>Teléfono / Cliente</th>
                 <th className="col-dir">Destino</th>
@@ -752,7 +816,18 @@ export default function Clientes({ socket }) {
                     <b>{hora(v.hora_toma)}</b>
                   </td>
                   <td className="col-fin">{v.hora_asignacion || v.hora_fin ? hora(v.hora_asignacion || v.hora_fin) : '—'}</td>
-                  <td><b>{v.chofer || <span className="tenue">Sin asignar</span>}</b></td>
+                  <td>
+                    {v.movil ? (
+                      <div>
+                        <b>{v.movil}</b>
+                        {v.chofer && <div className="subtexto-op">{v.chofer}</div>}
+                      </div>
+                    ) : v.chofer ? (
+                      <b>{v.chofer}</b>
+                    ) : (
+                      <span className="tenue">Sin asignar</span>
+                    )}
+                  </td>
                   <td className="col-avisado">{v.hora_avisado ? <b>{hora(v.hora_avisado)}</b> : <span className="tenue">—</span>}</td>
                   <td>
                     <div className="celda-tel-acciones">
@@ -794,6 +869,7 @@ export default function Clientes({ socket }) {
       {viajeFichaId != null && (
         <FichaViajeModal
           viajeId={viajeFichaId}
+          moviles={movilesLista.filter((m) => m.activo)}
           choferes={choferesLista.filter((c) => c.activo)}
           editable={true}
           onClose={() => setViajeFichaId(null)}

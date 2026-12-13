@@ -22,6 +22,7 @@ function formatearFechaHoraCompleta(iso) {
 
 export default function FichaViajeModal({
   viajeId,
+  moviles = [],
   choferes = [],
   editable = true,
   onCerrar,
@@ -41,12 +42,14 @@ export default function FichaViajeModal({
 
   const [viaje, setViaje] = useState(null);
   const [historial, setHistorial] = useState([]);
+  const [todosMoviles, setTodosMoviles] = useState(moviles);
   const [todosChoferes, setTodosChoferes] = useState(choferes);
 
   // Campos editables de la ficha
   const [direccion, setDireccion] = useState('');
   const [telefono, setTelefono] = useState('');
   const [nombreCliente, setNombreCliente] = useState('');
+  const [movilId, setMovilId] = useState('');
   const [choferId, setChoferId] = useState('');
   const [programado, setProgramado] = useState(false);
   const [horaProgramada, setHoraProgramada] = useState('');
@@ -62,18 +65,21 @@ export default function FichaViajeModal({
     setCargando(true);
     setError('');
     try {
-      const [datosFicha, listaChoferes] = await Promise.all([
+      const [datosFicha, listaMoviles, listaChoferes] = await Promise.all([
         api(`/viajes/${viajeId}/ficha`),
+        api('/moviles').catch(() => moviles),
         api('/choferes').catch(() => choferes),
       ]);
       const v = datosFicha.viaje;
       setViaje(v);
       setHistorial(datosFicha.historial || []);
-      setTodosChoferes(listaChoferes.filter((c) => c.activo || c.id === v.chofer_id));
+      setTodosMoviles((listaMoviles || []).filter((m) => m.activo || m.id === v.movil_id));
+      setTodosChoferes((listaChoferes || []).filter((c) => c.activo || c.id === v.chofer_id));
 
       setDireccion(v.direccion || '');
       setTelefono(v.telefono || '');
       setNombreCliente(v.nombre_cliente || '');
+      setMovilId(v.movil_id ?? '');
       setChoferId(v.chofer_id ?? '');
       setProgramado(Boolean(v.programado));
       const hProg = v.hora_programada ? hora(v.hora_programada) : '';
@@ -93,7 +99,7 @@ export default function FichaViajeModal({
     } finally {
       setCargando(false);
     }
-  }, [viajeId, choferes]);
+  }, [viajeId, moviles, choferes]);
 
   useEffect(() => {
     cargarFicha();
@@ -176,6 +182,7 @@ export default function FichaViajeModal({
           direccion,
           telefono,
           nombreCliente,
+          movilId: movilId ? Number(movilId) : null,
           choferId: choferId ? Number(choferId) : null,
           programado,
           horaProgramada: programado ? horaProgramada : '',
@@ -186,6 +193,8 @@ export default function FichaViajeModal({
         },
       });
       setViaje(res.viaje);
+      setMovilId(res.viaje.movil_id ?? '');
+      setChoferId(res.viaje.chofer_id ?? '');
       setHistorial(res.historial || []);
       setMensaje('Cambios guardados y registrados en el historial del viaje.');
       notificarCambio?.(res.viaje);
@@ -198,8 +207,7 @@ export default function FichaViajeModal({
 
   async function handleAvisarDesdeFicha() {
     if (!viaje) return;
-    if (!viaje.hora_avisado && !viaje.chofer_id) {
-      // Sin chofer: no alertar ni bloquear con popup, simplemente permanece sin asignar
+    if (!viaje.hora_avisado && !viaje.movil_id && !viaje.chofer_id) {
       return;
     }
     try {
@@ -291,7 +299,7 @@ export default function FichaViajeModal({
                   className={viaje.hora_avisado ? 'btn-avisado' : 'btn-avisar'}
                   onClick={handleAvisarDesdeFicha}
                 >
-                  {viaje.hora_avisado ? `Asignado (${hora(viaje.hora_avisado)})` : 'Asignar al chofer'}
+                  {viaje.hora_avisado ? `Asignado (${hora(viaje.hora_avisado)})` : 'Asignar al móvil'}
                 </button>
               </div>
               <div className="ficha-tiempos-grilla">
@@ -301,12 +309,13 @@ export default function FichaViajeModal({
                   <span className="ficha-tiempo-operador">Operador: <b>{viaje.operador || '—'}</b></span>
                 </div>
                 <div className="ficha-tiempo-card">
-                  <span className="ficha-tiempo-etiqueta">Asignado (Chofer)</span>
+                  <span className="ficha-tiempo-etiqueta">Asignado (Móvil / Chofer)</span>
                   <b className="ficha-tiempo-valor">
-                    {viaje.hora_asignacion ? formatearFechaHoraCompleta(viaje.hora_asignacion) : 'Sin asignar'}
+                    {viaje.movil ? `${viaje.movil}${viaje.chofer ? ` · ${viaje.chofer}` : ''}` : viaje.chofer || 'Sin asignar'}
                   </b>
                   <span className="ficha-tiempo-operador">
-                    Operador: <b>{viaje.asignado_por_nombre || '—'}</b>
+                    {viaje.hora_asignacion ? formatearFechaHoraCompleta(viaje.hora_asignacion) : '—'}
+                    {viaje.asignado_por_nombre ? ` · Op: ${viaje.asignado_por_nombre}` : ''}
                   </span>
                 </div>
                 <div className="ficha-tiempo-card">
@@ -358,12 +367,38 @@ export default function FichaViajeModal({
                 </label>
 
                 <label className="campo">
-                  <span>Chofer Asignado (cambiar resetea Avisar)</span>
+                  <span>Móvil Asignado (cambiar actualiza chofer y resetea Asignar)</span>
+                  <select
+                    value={movilId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMovilId(val);
+                      if (!val) {
+                        setChoferId('');
+                      } else {
+                        const encontrado = todosMoviles.find((m) => String(m.id) === String(val));
+                        if (encontrado) {
+                          setChoferId(encontrado.chofer_id ?? '');
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">Sin asignar</option>
+                    {todosMoviles.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.nombre}{m.chofer ? ` · ${m.chofer}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="campo">
+                  <span>Chofer en ese momento</span>
                   <select
                     value={choferId}
                     onChange={(e) => setChoferId(e.target.value)}
                   >
-                    <option value="">Sin asignar</option>
+                    <option value="">Sin chofer</option>
                     {todosChoferes.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.nombre}

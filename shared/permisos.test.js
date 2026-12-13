@@ -29,6 +29,7 @@ test('operador con permisos por defecto', () => {
   assert.equal(tienePermiso(op, 'admin'), false);
   assert.equal(tienePermiso(op, 'admin_calles'), false);
   assert.equal(tienePermiso(op, 'admin_choferes'), false);
+  assert.equal(tienePermiso(op, 'admin_moviles'), false);
 });
 
 test('operador con permisos personalizados por subsección de Administración', () => {

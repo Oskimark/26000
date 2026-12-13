@@ -151,14 +151,19 @@ export const CampoDireccion = forwardRef(function CampoDireccion({ valor, onCamb
 
 const OPCION_SIN_ASIGNAR = { id: null, nombre: 'Sin asignar' };
 
-/** Selector de chofer filtrable con teclado, con "Sin asignar" por defecto. */
-export const CampoChofer = forwardRef(function CampoChofer(
-  { choferes, choferId, onCambio, onListo, deshabilitado, incluirSinAsignar = true },
+/**
+ * Selector de móvil (o chofer) filtrable con teclado, con "Sin asignar" por defecto.
+ * Permite buscar tanto por nombre de móvil (ej: "MOVIL_01") como por el chofer asignado al móvil.
+ */
+export const CampoMovil = forwardRef(function CampoMovil(
+  { moviles, choferes, movilId, choferId, onCambio, onListo, deshabilitado, incluirSinAsignar = true },
   ref,
 ) {
+  const items = moviles ?? choferes ?? [];
+  const valorId = movilId !== undefined ? movilId : choferId;
   const inputRef = useRef(null);
-  const opciones = incluirSinAsignar ? [OPCION_SIN_ASIGNAR, ...choferes] : choferes;
-  const seleccionado = opciones.find((c) => c.id === (choferId ?? null));
+  const opciones = incluirSinAsignar ? [OPCION_SIN_ASIGNAR, ...items] : items;
+  const seleccionado = opciones.find((c) => c.id === (valorId ?? null));
 
   const [texto, setTexto] = useState(seleccionado?.nombre ?? '');
   const [indice, setIndice] = useState(0);
@@ -169,21 +174,25 @@ export const CampoChofer = forwardRef(function CampoChofer(
 
   useEffect(() => {
     setTexto(seleccionado?.nombre ?? (incluirSinAsignar ? 'Sin asignar' : ''));
-  }, [choferId, seleccionado?.nombre, incluirSinAsignar]);
+  }, [valorId, seleccionado?.nombre, incluirSinAsignar]);
 
   const filtro = normalizar(texto);
   const filtrados =
     abierto && filtro && filtro !== normalizar(seleccionado?.nombre)
       ? opciones
-          .filter((c) => normalizar(c.nombre).includes(filtro))
+          .filter((c) => {
+            const nomMatch = normalizar(c.nombre).includes(filtro);
+            const chMatch = c.chofer ? normalizar(c.chofer).includes(filtro) : false;
+            return nomMatch || chMatch;
+          })
           .sort((a, b) => normalizar(b.nombre).startsWith(filtro) - normalizar(a.nombre).startsWith(filtro))
       : opciones;
 
   useEffect(() => {
-    const i = filtrados.findIndex((c) => c.id === (choferId ?? null));
+    const i = filtrados.findIndex((c) => c.id === (valorId ?? null));
     setIndice(i >= 0 ? i : 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [texto, choferes.length, choferId]);
+  }, [texto, items.length, valorId]);
 
   function elegir(c) {
     onCambio(c.id, c.nombre);
@@ -239,7 +248,7 @@ export const CampoChofer = forwardRef(function CampoChofer(
         onBlur={() => {
           setTimeout(() => {
             setAbierto(false);
-            const actual = opciones.find((c) => c.id === (choferId ?? null));
+            const actual = opciones.find((c) => c.id === (valorId ?? null));
             setTexto(actual?.nombre ?? (incluirSinAsignar ? 'Sin asignar' : ''));
           }, 150);
         }}
@@ -253,11 +262,15 @@ export const CampoChofer = forwardRef(function CampoChofer(
           {filtrados.map((c, i) => (
             <li
               key={c.id ?? 'sin-asignar'}
-              className={`${i === indice ? 'activa' : ''} ${c.id === (choferId ?? null) ? 'elegida' : ''}`}
+              className={`${i === indice ? 'activa' : ''} ${c.id === (valorId ?? null) ? 'elegida' : ''}`}
               onMouseDown={(e) => { e.preventDefault(); elegir(c); }}
             >
               <span>{c.nombre}</span>
-              {c.id === null && <small>por defecto</small>}
+              {c.id === null ? (
+                <small>por defecto</small>
+              ) : c.chofer ? (
+                <small>{c.chofer}</small>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -265,3 +278,5 @@ export const CampoChofer = forwardRef(function CampoChofer(
     </div>
   );
 });
+
+export const CampoChofer = CampoMovil;

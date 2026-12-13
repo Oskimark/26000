@@ -288,6 +288,7 @@ const SELECT_VIAJE = `
   SELECT v.id, v.numero,
          CASE WHEN v.numero IS NULL THEN NULL ELSE v.tipo_turno || lpad(v.numero::text, 3, '0') END AS numero_formateado,
          v.telefono, v.nombre_cliente, v.direccion_id, d.texto AS direccion,
+         v.movil_id, m.nombre AS movil,
          v.chofer_id, c.nombre AS chofer,
          v.operador_id, o.nombre AS operador,
          v.hora_toma, v.programado, v.hora_programada, v.hora_ejecucion,
@@ -298,6 +299,7 @@ const SELECT_VIAJE = `
          v.fecha_turno, v.tipo_turno
   FROM viajes v
   JOIN direcciones d ON d.id = v.direccion_id
+  LEFT JOIN moviles m ON m.id = v.movil_id
   LEFT JOIN choferes c ON c.id = v.chofer_id
   LEFT JOIN operadores o ON o.id = v.operador_id
   LEFT JOIN operadores oa ON oa.id = v.asignado_por
@@ -404,6 +406,18 @@ export async function obtenerTurnoActual(db = { query }, ahora = new Date()) {
             [fechaReal],
           ).catch(() => {});
           await db.query(
+            `INSERT INTO turno_moviles (fecha_turno, tipo_turno, movil_id, chofer_id, activo, asignado_en, asignado_por)
+             SELECT $1, tipo_turno, movil_id, chofer_id, activo, asignado_en, asignado_por
+             FROM turno_moviles
+             WHERE fecha_turno > $1
+             ON CONFLICT DO NOTHING`,
+            [fechaReal],
+          ).catch(() => {});
+          await db.query(
+            `DELETE FROM turno_moviles WHERE fecha_turno > $1`,
+            [fechaReal],
+          ).catch(() => {});
+          await db.query(
             `UPDATE viajes
              SET fecha_turno = $1
              WHERE fecha_turno > $1 AND (NOT programado OR numero IS NOT NULL)`,
@@ -451,6 +465,7 @@ export async function obtenerInfoCambioTurno(db = { query }, ahora = new Date())
      JOIN direcciones d ON d.id = v.direccion_id
      WHERE v.fecha_turno = $1 AND v.tipo_turno = $2
        AND NOT v.programado
+       AND v.movil_id IS NULL
        AND v.chofer_id IS NULL
        AND NOT v.cancelado
      ORDER BY v.numero ASC NULLS LAST, v.hora_toma ASC`,
@@ -461,6 +476,7 @@ export async function obtenerInfoCambioTurno(db = { query }, ahora = new Date())
     `SELECT
        COUNT(*) FILTER (WHERE NOT cancelado) AS total_activos,
        COUNT(*) FILTER (WHERE cancelado) AS total_cancelados,
+       COUNT(DISTINCT movil_id) FILTER (WHERE movil_id IS NOT NULL AND NOT cancelado) AS total_moviles,
        COUNT(DISTINCT chofer_id) FILTER (WHERE chofer_id IS NOT NULL AND NOT cancelado) AS total_choferes
      FROM viajes
      WHERE fecha_turno = $1 AND tipo_turno = $2`,
@@ -475,6 +491,7 @@ export async function obtenerInfoCambioTurno(db = { query }, ahora = new Date())
     resumen: {
       totalActivos: Number(stats[0]?.total_activos || 0),
       totalCancelados: Number(stats[0]?.total_cancelados || 0),
+      totalMoviles: Number(stats[0]?.total_moviles || 0),
       totalChoferes: Number(stats[0]?.total_choferes || 0),
     },
   };
@@ -484,7 +501,7 @@ export async function avanzarTurnoManual(operadorId, db = { query }, ahora = new
   return transaccion(async (client) => {
     const actual = await obtenerTurnoActual(client, ahora);
 
-    const { rows: sinChofer } = await client.query(
+    const { rows: sinAsignar } = await client.query(
       `SELECT v.id, v.numero,
             CASE WHEN v.numero IS NULL THEN NULL ELSE v.tipo_turno || lpad(v.numero::text, 3, '0') END AS numero_formateado,
             v.tipo_turno, v.hora_toma, v.telefono, v.nombre_cliente, d.texto as direccion
@@ -492,17 +509,48 @@ export async function avanzarTurnoManual(operadorId, db = { query }, ahora = new
        JOIN direcciones d ON d.id = v.direccion_id
        WHERE v.fecha_turno = $1 AND v.tipo_turno = $2
          AND NOT v.programado
+         AND v.movil_id IS NULL
          AND v.chofer_id IS NULL
          AND NOT v.cancelado
        ORDER BY v.hora_toma`,
       [actual.fecha, actual.tipo],
     );
 
-    if (sinChofer.length > 0) {
-      throw new ErrorNegocio('Tienes viajes sin terminar en tu turno, asigna primero un chofer', 400);
+    if (sinAsignar.length > 0) {
+      throw new ErrorNegocio('Tienes viajes sin terminar en tu turno, asigna primero un móvil', 400);
     }
 
     const nuevo = proximoTurnoSegunReloj(actual, ahora);
+
+    // Cerrar intervalos abiertos del historial de móvil-chofer correspondientes al turno saliente
+    await client.query(
+      `UPDATE movil_chofer_historial
+       SET hasta = $1
+       WHERE fecha_turno = $2 AND tipo_turno = $3 AND hasta IS NULL`,
+      [ahora, actual.fecha, actual.tipo],
+    );
+
+    // Abrir intervalos del historial para los móviles ya preconfigurados en el turno entrante
+    const { rows: preconfig } = await client.query(
+      `SELECT movil_id, chofer_id, asignado_por
+       FROM turno_moviles
+       WHERE fecha_turno = $1 AND tipo_turno = $2 AND activo = TRUE AND chofer_id IS NOT NULL`,
+      [nuevo.fecha, nuevo.tipo],
+    );
+    for (const tm of preconfig) {
+      await client.query(
+        `UPDATE movil_chofer_historial
+         SET hasta = $1
+         WHERE movil_id = $2 AND hasta IS NULL`,
+        [ahora, tm.movil_id],
+      );
+      await client.query(
+        `INSERT INTO movil_chofer_historial (movil_id, chofer_id, fecha_turno, tipo_turno, desde, hasta, operador_id)
+         VALUES ($1, $2, $3, $4, $5, NULL, $6)`,
+        [tm.movil_id, tm.chofer_id, nuevo.fecha, nuevo.tipo, ahora, tm.asignado_por || operadorId || null],
+      );
+    }
+
     await fijarTurnoActual(nuevo, client);
     return { actual, nuevo };
   });
@@ -658,14 +706,375 @@ async function validarChofer(client, choferId) {
   return rows[0];
 }
 
+async function validarMovil(client, movilId) {
+  const { rows } = await client.query('SELECT id, nombre FROM moviles WHERE id = $1 AND activo', [movilId]);
+  if (!rows[0]) throw new ErrorNegocio('Móvil inválido');
+  return rows[0];
+}
+
+/**
+ * Obtiene el chofer actualmente asignado a un móvil en un turno determinado.
+ */
+async function obtenerChoferActualDeMovil(client, movilId, turno) {
+  if (!movilId || !turno) return null;
+  const { rows } = await client.query(
+    `SELECT c.id, c.nombre
+     FROM turno_moviles tm
+     JOIN choferes c ON c.id = tm.chofer_id
+     WHERE tm.fecha_turno = $1 AND tm.tipo_turno = $2 AND tm.movil_id = $3 AND tm.chofer_id IS NOT NULL`,
+    [turno.fecha, turno.tipo, movilId],
+  );
+  return rows[0] || null;
+}
+
+/**
+ * Lista todos los móviles de la flota junto con el chofer asignado en el turno solicitado (o el actual).
+ */
+export async function listarMoviles({ fecha, tipo } = {}, db = { query }) {
+  const turno = fecha && (tipo === 'A' || tipo === 'B')
+    ? { fecha, tipo }
+    : await obtenerTurnoActual(db);
+
+  const { rows } = await db.query(
+    `SELECT m.id, m.nombre, m.activo, m.creado_en,
+            tm.chofer_id, c.nombre AS chofer,
+            COALESCE(tm.activo, FALSE) AS en_turno,
+            tm.asignado_en
+     FROM moviles m
+     LEFT JOIN turno_moviles tm
+       ON tm.movil_id = m.id AND tm.fecha_turno = $1 AND tm.tipo_turno = $2
+     LEFT JOIN choferes c ON c.id = tm.chofer_id
+     ORDER BY m.activo DESC, m.nombre ASC`,
+    [turno.fecha, turno.tipo],
+  );
+  return rows;
+}
+
+export async function crearMovil({ nombre }, operadorId) {
+  const limpio = String(nombre || '').trim().slice(0, 100);
+  if (!limpio) throw new ErrorNegocio('Falta el nombre o identificador del móvil');
+  try {
+    const { rows } = await query(
+      `INSERT INTO moviles (nombre) VALUES ($1) RETURNING id, nombre, activo, creado_en`,
+      [limpio],
+    );
+    return {
+      ...rows[0],
+      chofer_id: null,
+      chofer: null,
+      en_turno: false,
+      asignado_en: null,
+    };
+  } catch (err) {
+    if (err.code === '23505') {
+      throw new ErrorNegocio(`Ya existe un móvil con el nombre "${limpio}"`);
+    }
+    throw err;
+  }
+}
+
+export async function actualizarMovil(id, { nombre, activo }) {
+  const limpio = String(nombre || '').trim().slice(0, 100);
+  if (!limpio) throw new ErrorNegocio('Falta el nombre o identificador del móvil');
+  const activoBool = activo !== false;
+  return transaccion(async (client) => {
+    let rows;
+    try {
+      const res = await client.query(
+        `UPDATE moviles SET nombre = $1, activo = $2 WHERE id = $3 RETURNING id, nombre, activo, creado_en`,
+        [limpio, activoBool, id],
+      );
+      rows = res.rows;
+    } catch (err) {
+      if (err.code === '23505') {
+        throw new ErrorNegocio(`Ya existe otro móvil con el nombre "${limpio}"`);
+      }
+      throw err;
+    }
+    if (!rows[0]) throw new ErrorNegocio('Móvil inexistente', 404);
+    if (!activoBool) {
+      await client.query(
+        `UPDATE movil_chofer_historial SET hasta = now() WHERE movil_id = $1 AND hasta IS NULL`,
+        [id],
+      );
+    }
+    return rows[0];
+  });
+}
+
+export async function eliminarMovil(id) {
+  if (!id) throw new ErrorNegocio('ID de móvil inválido');
+  return transaccion(async (client) => {
+    await client.query('UPDATE viajes SET movil_id = NULL WHERE movil_id = $1', [id]);
+    const { rows } = await client.query('DELETE FROM moviles WHERE id = $1 RETURNING id, nombre', [id]);
+    if (!rows[0]) throw new ErrorNegocio('Móvil inexistente', 404);
+    return rows[0];
+  });
+}
+
+/**
+ * Lista los móviles activos en un turno específico (los que aparecen disponibles en Recepción).
+ */
+export async function listarMovilesTurno({ fecha, tipo }, db = { query }) {
+  const { rows } = await db.query(
+    `SELECT m.id, m.nombre, tm.chofer_id, c.nombre AS chofer, tm.asignado_en
+     FROM turno_moviles tm
+     JOIN moviles m ON m.id = tm.movil_id
+     LEFT JOIN choferes c ON c.id = tm.chofer_id
+     WHERE tm.fecha_turno = $1 AND tm.tipo_turno = $2 AND tm.activo = TRUE AND m.activo = TRUE
+     ORDER BY m.nombre ASC`,
+    [fecha, tipo],
+  );
+  return rows;
+}
+
+/**
+ * Asigna o desasigna un chofer a un móvil dentro de un turno específico,
+ * manteniendo el historial temporal exacto en movil_chofer_historial.
+ */
+export async function asignarChoferAMovilEnTurno(
+  turno,
+  movilId,
+  { choferId, activo } = {},
+  operadorId,
+  ahora = new Date(),
+) {
+  return transaccion(async (client) => {
+    const { rows: movRows } = await client.query('SELECT id, nombre, activo FROM moviles WHERE id = $1', [movilId]);
+    const movil = movRows[0];
+    if (!movil) throw new ErrorNegocio('Móvil inexistente', 404);
+    if (!movil.activo && (choferId || activo)) {
+      throw new ErrorNegocio('No podés asignar un móvil inactivo');
+    }
+
+    const limpioChoferId = choferId ? Number(choferId) : null;
+    let infoChofer = null;
+    if (limpioChoferId) {
+      infoChofer = await validarChofer(client, limpioChoferId);
+    }
+
+    const actual = await obtenerTurnoActual(client, ahora);
+    const esTurnoActual = turno.fecha === actual.fecha && turno.tipo === actual.tipo;
+
+    const { rows: prevRows } = await client.query(
+      `SELECT chofer_id, activo FROM turno_moviles
+       WHERE fecha_turno = $1 AND tipo_turno = $2 AND movil_id = $3`,
+      [turno.fecha, turno.tipo, movilId],
+    );
+    const previo = prevRows[0] || null;
+
+    let nuevoActivo;
+    if (activo !== undefined) {
+      nuevoActivo = Boolean(activo);
+    } else {
+      nuevoActivo = Boolean(limpioChoferId);
+    }
+    const choferFinal = nuevoActivo ? limpioChoferId : null;
+
+    // Si el chofer ya estaba asignado a otro móvil en el mismo turno, liberamos el móvil anterior
+    // para mantener la integridad física e histórica (un chofer no maneja 2 coches a la vez).
+    let reasignadoDesde = null;
+    if (choferFinal) {
+      const { rows: otros } = await client.query(
+        `SELECT tm.movil_id, m.nombre
+         FROM turno_moviles tm
+         JOIN moviles m ON m.id = tm.movil_id
+         WHERE tm.fecha_turno = $1 AND tm.tipo_turno = $2
+           AND tm.chofer_id = $3 AND tm.movil_id <> $4`,
+        [turno.fecha, turno.tipo, choferFinal, movilId],
+      );
+      for (const otro of otros) {
+        reasignadoDesde = otro.nombre;
+        await client.query(
+          `UPDATE turno_moviles
+           SET chofer_id = NULL, activo = FALSE, asignado_en = $1, asignado_por = $2
+           WHERE fecha_turno = $3 AND tipo_turno = $4 AND movil_id = $5`,
+          [ahora, operadorId || null, turno.fecha, turno.tipo, otro.movil_id],
+        );
+        if (esTurnoActual) {
+          await client.query(
+            `UPDATE movil_chofer_historial
+             SET hasta = $1
+             WHERE movil_id = $2 AND hasta IS NULL`,
+            [ahora, otro.movil_id],
+          );
+        }
+      }
+    }
+
+    await client.query(
+      `INSERT INTO turno_moviles (fecha_turno, tipo_turno, movil_id, chofer_id, activo, asignado_en, asignado_por)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (fecha_turno, tipo_turno, movil_id)
+       DO UPDATE SET chofer_id = EXCLUDED.chofer_id,
+                     activo = EXCLUDED.activo,
+                     asignado_en = EXCLUDED.asignado_en,
+                     asignado_por = EXCLUDED.asignado_por`,
+      [turno.fecha, turno.tipo, movilId, choferFinal, nuevoActivo, ahora, operadorId || null],
+    );
+
+    // Actualizar historial temporal cuando se modifica el turno activo
+    if (esTurnoActual) {
+      const prevChofer = previo?.activo ? (previo.chofer_id ?? null) : null;
+      if (prevChofer !== choferFinal) {
+        await client.query(
+          `UPDATE movil_chofer_historial
+           SET hasta = $1
+           WHERE movil_id = $2 AND hasta IS NULL`,
+          [ahora, movilId],
+        );
+        if (choferFinal) {
+          await client.query(
+            `INSERT INTO movil_chofer_historial (movil_id, chofer_id, fecha_turno, tipo_turno, desde, hasta, operador_id)
+             VALUES ($1, $2, $3, $4, $5, NULL, $6)`,
+            [movilId, choferFinal, turno.fecha, turno.tipo, ahora, operadorId || null],
+          );
+        }
+      }
+    }
+
+    return {
+      movil: {
+        id: movil.id,
+        nombre: movil.nombre,
+        activo: movil.activo,
+        chofer_id: choferFinal,
+        chofer: choferFinal ? infoChofer?.nombre || null : null,
+        en_turno: nuevoActivo,
+        asignado_en: ahora.toISOString(),
+      },
+      reasignadoDesde,
+    };
+  });
+}
+
+/**
+ * Copia la asignación de móviles y choferes desde un turno origen hacia el turno destino.
+ */
+export async function copiarMovilesDeTurno(turnoDestino, turnoOrigen, operadorId, ahora = new Date()) {
+  return transaccion(async (client) => {
+    const { rows: origen } = await client.query(
+      `SELECT tm.movil_id, tm.chofer_id, tm.activo
+       FROM turno_moviles tm
+       JOIN moviles m ON m.id = tm.movil_id
+       LEFT JOIN choferes c ON c.id = tm.chofer_id
+       WHERE tm.fecha_turno = $1 AND tm.tipo_turno = $2
+         AND tm.activo = TRUE AND m.activo = TRUE`,
+      [turnoOrigen.fecha, turnoOrigen.tipo],
+    );
+
+    const actual = await obtenerTurnoActual(client, ahora);
+    const esTurnoActual = turnoDestino.fecha === actual.fecha && turnoDestino.tipo === actual.tipo;
+
+    await client.query(
+      `DELETE FROM turno_moviles WHERE fecha_turno = $1 AND tipo_turno = $2`,
+      [turnoDestino.fecha, turnoDestino.tipo],
+    );
+    if (esTurnoActual) {
+      await client.query(
+        `UPDATE movil_chofer_historial
+         SET hasta = $1
+         WHERE fecha_turno = $2 AND tipo_turno = $3 AND hasta IS NULL`,
+        [ahora, turnoDestino.fecha, turnoDestino.tipo],
+      );
+    }
+
+    let copiados = 0;
+    for (const item of origen) {
+      let choferValido = null;
+      if (item.chofer_id) {
+        const { rows: ch } = await client.query('SELECT id FROM choferes WHERE id = $1 AND activo', [item.chofer_id]);
+        if (ch[0]) choferValido = ch[0].id;
+      }
+      await client.query(
+        `INSERT INTO turno_moviles (fecha_turno, tipo_turno, movil_id, chofer_id, activo, asignado_en, asignado_por)
+         VALUES ($1, $2, $3, $4, TRUE, $5, $6)
+         ON CONFLICT (fecha_turno, tipo_turno, movil_id)
+         DO UPDATE SET chofer_id = EXCLUDED.chofer_id, activo = TRUE, asignado_en = EXCLUDED.asignado_en, asignado_por = EXCLUDED.asignado_por`,
+        [turnoDestino.fecha, turnoDestino.tipo, item.movil_id, choferValido, ahora, operadorId || null],
+      );
+      if (esTurnoActual && choferValido) {
+        await client.query(
+          `UPDATE movil_chofer_historial SET hasta = $1 WHERE movil_id = $2 AND hasta IS NULL`,
+          [ahora, item.movil_id],
+        );
+        await client.query(
+          `INSERT INTO movil_chofer_historial (movil_id, chofer_id, fecha_turno, tipo_turno, desde, hasta, operador_id)
+           VALUES ($1, $2, $3, $4, $5, NULL, $6)`,
+          [item.movil_id, choferValido, turnoDestino.fecha, turnoDestino.tipo, ahora, operadorId || null],
+        );
+      }
+      copiados += 1;
+    }
+
+    return { copiados };
+  });
+}
+
+/**
+ * Consulta el historial temporal de qué chofer estuvo asignado a cada móvil en cada momento/turno.
+ */
+export async function obtenerHistorialMoviles({
+  movilId,
+  choferId,
+  fecha,
+  tipoTurno,
+  desde,
+  hasta,
+  limite = 200,
+} = {}) {
+  const conds = [];
+  const params = [];
+  const addP = (v) => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+
+  if (movilId) conds.push(`h.movil_id = ${addP(Number(movilId))}`);
+  if (choferId) conds.push(`h.chofer_id = ${addP(Number(choferId))}`);
+  if (fecha && /^\d{4}-\d{2}-\d{2}$/.test(String(fecha))) {
+    conds.push(`h.fecha_turno = ${addP(String(fecha))}::date`);
+  }
+  if (tipoTurno === 'A' || tipoTurno === 'B') {
+    conds.push(`h.tipo_turno = ${addP(tipoTurno)}`);
+  }
+  if (desde && /^\d{4}-\d{2}-\d{2}$/.test(String(desde))) {
+    conds.push(`h.fecha_turno >= ${addP(String(desde))}::date`);
+  }
+  if (hasta && /^\d{4}-\d{2}-\d{2}$/.test(String(hasta))) {
+    conds.push(`h.fecha_turno <= ${addP(String(hasta))}::date`);
+  }
+
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const lim = Math.min(Math.max(Number(limite) || 200, 1), 1000);
+  params.push(lim);
+
+  const { rows } = await query(
+    `SELECT h.id, h.movil_id, m.nombre AS movil,
+            h.chofer_id, c.nombre AS chofer,
+            h.fecha_turno, h.tipo_turno,
+            h.desde, h.hasta,
+            h.operador_id, o.nombre AS operador
+     FROM movil_chofer_historial h
+     JOIN moviles m ON m.id = h.movil_id
+     LEFT JOIN choferes c ON c.id = h.chofer_id
+     LEFT JOIN operadores o ON o.id = h.operador_id
+     ${where}
+     ORDER BY h.desde DESC, h.id DESC
+     LIMIT $${params.length}`,
+    params,
+  );
+  return rows;
+}
+
 /**
  * Crea un viaje.
- *  - El chofer es opcional en todos los viajes ("Sin asignar" por defecto).
- *  - Se puede asignar un chofer al crear el viaje o en cualquier momento posterior,
- *    tanto en viajes inmediatos como en viajes programados.
+ *  - El móvil es opcional en todos los viajes ("Sin asignar" por defecto).
+ *  - Al asignar un móvil, automáticamente guarda el chofer asignado a ese móvil en el turno activo.
+ *  - Mantiene compatibilidad si se envía solo choferId.
  */
 export async function crearViaje(
-  { telefono, nombreCliente, nombre, direccion, choferId, horaProgramada },
+  { telefono, nombreCliente, nombre, direccion, movilId, choferId, horaProgramada },
   operadorId,
   ahora = new Date(),
 ) {
@@ -678,21 +1087,22 @@ export async function crearViaje(
     if (!hm) throw new ErrorNegocio('Hora programada inválida');
     programada = proximaOcurrencia(hm, ahora);
   }
-  const chofer = choferId ? Number(choferId) : null;
+  const movil = movilId ? Number(movilId) : null;
+  const choferExplicit = choferId ? Number(choferId) : null;
 
   const id = await transaccion(async (client) => {
     const direccionId = await registrarDireccion(client, direccion);
-    const infoChofer = chofer ? await validarChofer(client, chofer) : null;
+    const infoMovil = movil ? await validarMovil(client, movil) : null;
 
     if (!nomCliente && tel) {
       nomCliente = await obtenerNombrePorTelefono(tel, client);
     }
 
+    const activo = await obtenerTurnoActual(client, ahora);
     let turno;
     if (!programada) {
-      turno = await obtenerTurnoActual(client);
+      turno = activo;
     } else {
-      const activo = await obtenerTurnoActual(client);
       const rangoActivo = rangoTurno(activo);
       if (programada >= rangoActivo.inicio && programada < rangoActivo.fin) {
         turno = activo;
@@ -700,22 +1110,34 @@ export async function crearViaje(
         turno = turnoDe(programada);
       }
     }
+
+    let infoChofer = null;
+    if (infoMovil) {
+      infoChofer =
+        (await obtenerChoferActualDeMovil(client, infoMovil.id, activo)) ||
+        (await obtenerChoferActualDeMovil(client, infoMovil.id, turno));
+    } else if (choferExplicit) {
+      infoChofer = await validarChofer(client, choferExplicit);
+    }
+    const choferFinal = infoChofer ? infoChofer.id : null;
+    const tieneAsignacion = Boolean(infoMovil || choferFinal);
+
     const numero = programada ? null : await siguienteNumero(client, turno);
-    const horaAsig = chofer ? ahora : null;
-    const horaAvisado = !programada && chofer ? ahora : null;
-    const avisadoPor = !programada && chofer ? operadorId : null;
+    const horaAsig = tieneAsignacion ? ahora : null;
+    const horaAvisado = !programada && tieneAsignacion ? ahora : null;
+    const avisadoPor = !programada && tieneAsignacion ? operadorId : null;
     const { rows } = await client.query(
-      `INSERT INTO viajes (telefono, nombre_cliente, direccion_id, chofer_id, operador_id, hora_toma,
+      `INSERT INTO viajes (telefono, nombre_cliente, direccion_id, movil_id, chofer_id, operador_id, hora_toma,
                            programado, hora_programada, fecha_turno, tipo_turno,
                            numero, hora_ejecucion, hora_asignacion, asignado_por, hora_fin,
                            hora_avisado, avisado_por)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
        RETURNING id`,
       [
-        tel, nomCliente, direccionId, chofer, operadorId, ahora,
+        tel, nomCliente, direccionId, movil, choferFinal, operadorId, ahora,
         !!programada, programada, turno.fecha, turno.tipo,
         numero, programada ? null : ahora,
-        horaAsig, chofer ? operadorId : null, horaAsig,
+        horaAsig, tieneAsignacion ? operadorId : null, horaAsig,
         horaAvisado, avisadoPor,
       ],
     );
@@ -728,15 +1150,21 @@ export async function crearViaje(
       );
     }
 
+    const textoAsignacion = infoMovil
+      ? `${programada ? 'Móvil preseleccionado' : 'Móvil asignado'}: ${infoMovil.nombre}${
+          infoChofer ? ` (Chofer: ${infoChofer.nombre})` : ' (Sin chofer en móvil)'
+        }${programada ? ' (pendiente de asignar)' : ' (avisado por defecto)'}`
+      : infoChofer
+        ? programada
+          ? `Chofer preseleccionado: ${infoChofer.nombre} (pendiente de asignar)`
+          : `Chofer asignado: ${infoChofer.nombre} (avisado por defecto)`
+        : 'Móvil: Sin asignar';
+
     const resumenCreacion = [
       `Dirección: "${limpiarDireccion(direccion)}"`,
       tel ? `Tel: ${tel}` : 'Sin teléfono',
       nomCliente ? `Cliente: ${nomCliente}` : null,
-      infoChofer
-        ? programada
-          ? `Chofer preseleccionado: ${infoChofer.nombre} (pendiente de asignar)`
-          : `Chofer asignado: ${infoChofer.nombre} (avisado por defecto)`
-        : 'Chofer: Sin asignar',
+      textoAsignacion,
       programada ? `Programado para ${textoHora}` : 'Viaje inmediato',
     ].filter(Boolean).join(' · ');
     await registrarHistorial(client, viajeId, operadorId, 'Creación de viaje', resumenCreacion);
@@ -813,6 +1241,69 @@ export async function ejecutarProgramadosVencidos(ahora = new Date()) {
   return repetidos;
 }
 
+export async function asignarMovil(viajeId, movilId, operadorId) {
+  return transaccion(async (client) => {
+    const previo = await obtenerViaje(viajeId, client);
+    if (previo.cancelado) throw new ErrorNegocio('Viaje anulado', 400);
+
+    const limpioId = movilId ? Number(movilId) : null;
+    if (limpioId) {
+      const infoMovil = await validarMovil(client, limpioId);
+      const turnoActivo = await obtenerTurnoActual(client);
+      const infoChofer = await obtenerChoferActualDeMovil(client, limpioId, turnoActivo);
+      const choferIdResuelto = infoChofer ? infoChofer.id : null;
+
+      await client.query(
+        `UPDATE viajes
+         SET movil_id = $1,
+             chofer_id = $2,
+             hora_asignacion = now(),
+             hora_fin = now(),
+             asignado_por = $3,
+             hora_avisado = NULL,
+             avisado_por = NULL
+         WHERE id = $4 AND NOT cancelado`,
+        [limpioId, choferIdResuelto, operadorId, viajeId],
+      );
+
+      const descNuevo = `${infoMovil.nombre}${infoChofer ? ` (Chofer: ${infoChofer.nombre})` : ' (Sin chofer)'}`;
+      const descPrevio = previo.movil
+        ? `${previo.movil}${previo.chofer ? ` (${previo.chofer})` : ''}`
+        : previo.chofer || null;
+      const detalle = descPrevio
+        ? `Cambió móvil de "${descPrevio}" a "${descNuevo}" (se reinició el botón de Asignar).`
+        : `Asignó móvil "${descNuevo}".`;
+      await registrarHistorial(client, viajeId, operadorId, 'Asignación de móvil', detalle);
+    } else {
+      await client.query(
+        `UPDATE viajes
+         SET movil_id = NULL,
+             chofer_id = NULL,
+             hora_asignacion = NULL,
+             hora_fin = NULL,
+             asignado_por = NULL,
+             hora_avisado = NULL,
+             avisado_por = NULL
+         WHERE id = $1 AND NOT cancelado`,
+        [viajeId],
+      );
+      if (previo.movil || previo.chofer) {
+        const descPrevio = previo.movil
+          ? `${previo.movil}${previo.chofer ? ` (${previo.chofer})` : ''}`
+          : previo.chofer;
+        await registrarHistorial(
+          client,
+          viajeId,
+          operadorId,
+          'Cambio de móvil',
+          `Pasó móvil de "${descPrevio}" a "Sin asignar" (se reinició el estado de asignación).`,
+        );
+      }
+    }
+    return obtenerViaje(viajeId, client);
+  });
+}
+
 export async function asignarChofer(viajeId, choferId, operadorId) {
   return transaccion(async (client) => {
     const previo = await obtenerViaje(viajeId, client);
@@ -886,20 +1377,30 @@ export async function registrarAvisado(viajeId, { avisado = true, borrar }, oper
   return transaccion(async (client) => {
     const actual = await obtenerViaje(viajeId, client);
     if (actual.cancelado) throw new ErrorNegocio('No se puede avisar un viaje anulado', 400);
-    if (!actual.chofer_id) {
-      throw new ErrorNegocio('Primero tenés que asignar un chofer antes de avisar');
+    if (!actual.movil_id && !actual.chofer_id) {
+      throw new ErrorNegocio('Primero tenés que asignar un móvil antes de avisar');
     }
     const limpiar = borrar || avisado === false;
     const valor = limpiar ? null : new Date();
     let nuevoNumero = actual.numero;
     let fechaTurno = actual.fecha_turno;
     let tipoTurno = actual.tipo_turno;
+    let choferFinalId = actual.chofer_id;
+    let choferFinalNombre = actual.chofer;
     const eraPendienteNumero = nuevoNumero == null;
     if (!limpiar && eraPendienteNumero) {
       const activo = await obtenerTurnoActual(client);
       fechaTurno = activo.fecha;
       tipoTurno = activo.tipo;
       nuevoNumero = await siguienteNumero(client, activo);
+      // Si el viaje programado tiene móvil preseleccionado, capturar el chofer que conduce ese móvil AHORA
+      if (actual.movil_id) {
+        const choferAhora = await obtenerChoferActualDeMovil(client, actual.movil_id, activo);
+        if (choferAhora) {
+          choferFinalId = choferAhora.id;
+          choferFinalNombre = choferAhora.nombre;
+        }
+      }
     }
     if (!limpiar && eraPendienteNumero) {
       await client.query(
@@ -912,9 +1413,10 @@ export async function registrarAvisado(viajeId, { avisado = true, borrar }, oper
              hora_ejecucion = COALESCE(hora_ejecucion, $1),
              numero = COALESCE(numero, $3),
              fecha_turno = $4,
-             tipo_turno = $5
-         WHERE id = $6`,
-        [valor, operadorId, nuevoNumero, fechaTurno, tipoTurno, viajeId],
+             tipo_turno = $5,
+             chofer_id = $6
+         WHERE id = $7`,
+        [valor, operadorId, nuevoNumero, fechaTurno, tipoTurno, choferFinalId, viajeId],
       );
     } else {
       await client.query(
@@ -922,14 +1424,17 @@ export async function registrarAvisado(viajeId, { avisado = true, borrar }, oper
         [valor, limpiar ? null : operadorId, nuevoNumero, fechaTurno, tipoTurno, viajeId],
       );
     }
+    const descObjetivo = actual.movil
+      ? `móvil "${actual.movil}"${choferFinalNombre ? ` (Chofer: ${choferFinalNombre})` : ''}`
+      : `chofer "${choferFinalNombre || '—'}"`;
     await registrarHistorial(
       client,
       viajeId,
       operadorId,
-      limpiar ? 'Reinicio de aviso' : 'Chofer avisado',
+      limpiar ? 'Reinicio de aviso' : 'Móvil avisado',
       limpiar
-        ? `Se desmarcó el aviso al chofer "${actual.chofer}".`
-        : `Se avisó al chofer "${actual.chofer}".`,
+        ? `Se desmarcó la asignación al ${descObjetivo}.`
+        : `Se confirmó la asignación al ${descObjetivo}.`,
     );
     return obtenerViaje(viajeId, client);
   });
@@ -974,33 +1479,80 @@ export async function editarFichaViaje(viajeId, datos, operadorId, ahora = new D
       }
     }
 
-    // 3. Chofer (si cambia, actualiza hora_asignacion y resetea hora_avisado)
+    // 3. Móvil y Chofer (si cambia el móvil, resuelve automáticamente el chofer del móvil y resetea hora_avisado)
+    let nuevoMovilId = actual.movil_id;
     let nuevoChoferId = actual.chofer_id;
     let nuevaHoraAsig = actual.hora_asignacion;
     let nuevoAsigPor = actual.asignado_por;
     let nuevaHoraAvisado = actual.hora_avisado;
     let nuevoAvisadoPor = actual.avisado_por;
 
-    if (datos.choferId !== undefined) {
-      const limpioChofer = datos.choferId ? Number(datos.choferId) : null;
-      if (limpioChofer !== actual.chofer_id) {
-        if (limpioChofer) {
-          const infoChofer = await validarChofer(client, limpioChofer);
-          nuevoChoferId = limpioChofer;
+    let movilCambio = false;
+    if (datos.movilId !== undefined) {
+      const limpioMovil = datos.movilId ? Number(datos.movilId) : null;
+      if (limpioMovil !== actual.movil_id) {
+        movilCambio = true;
+        if (limpioMovil) {
+          const infoMovil = await validarMovil(client, limpioMovil);
+          nuevoMovilId = limpioMovil;
           nuevaHoraAsig = ahora;
           nuevoAsigPor = operadorId;
           nuevaHoraAvisado = null;
           nuevoAvisadoPor = null;
+
+          // Si no se especificó un chofer explícito distinto, resolver el chofer asignado a ese móvil
+          const turnoActivo = await obtenerTurnoActual(client, ahora);
+          const choferDelMovil =
+            (await obtenerChoferActualDeMovil(client, limpioMovil, { fecha: actual.fecha_turno, tipo: actual.tipo_turno })) ||
+            (await obtenerChoferActualDeMovil(client, limpioMovil, turnoActivo));
+          if (datos.choferId === undefined) {
+            nuevoChoferId = choferDelMovil ? choferDelMovil.id : null;
+          }
           cambios.push(
-            `Chofer: "${actual.chofer || 'Sin asignar'}" → "${infoChofer.nombre}" (se reinició el botón de Avisar)`,
+            `Móvil: "${actual.movil || 'Sin asignar'}" → "${infoMovil.nombre}"${
+              choferDelMovil ? ` (Chofer: ${choferDelMovil.nombre})` : ''
+            } (se reinició el botón de Asignar)`,
           );
         } else {
-          nuevoChoferId = null;
+          nuevoMovilId = null;
+          if (datos.choferId === undefined) {
+            nuevoChoferId = null;
+          }
           nuevaHoraAsig = null;
           nuevoAsigPor = null;
           nuevaHoraAvisado = null;
           nuevoAvisadoPor = null;
-          cambios.push(`Chofer: "${actual.chofer}" → "Sin asignar" (se reinició el estado de aviso)`);
+          cambios.push(`Móvil: "${actual.movil}" → "Sin asignar" (se reinició el estado de asignación)`);
+        }
+      }
+    }
+
+    if (datos.choferId !== undefined) {
+      const limpioChofer = datos.choferId ? Number(datos.choferId) : null;
+      if (limpioChofer !== (movilCambio ? nuevoChoferId : actual.chofer_id)) {
+        if (limpioChofer) {
+          const infoChofer = await validarChofer(client, limpioChofer);
+          nuevoChoferId = limpioChofer;
+          if (!movilCambio) {
+            nuevaHoraAsig = ahora;
+            nuevoAsigPor = operadorId;
+            nuevaHoraAvisado = null;
+            nuevoAvisadoPor = null;
+          }
+          cambios.push(
+            `Chofer: "${actual.chofer || 'Sin asignar'}" → "${infoChofer.nombre}"`,
+          );
+        } else {
+          nuevoChoferId = null;
+          if (!movilCambio && !nuevoMovilId) {
+            nuevaHoraAsig = null;
+            nuevoAsigPor = null;
+            nuevaHoraAvisado = null;
+            nuevoAvisadoPor = null;
+          }
+          if (actual.chofer) {
+            cambios.push(`Chofer: "${actual.chofer}" → "Sin asignar"`);
+          }
         }
       }
     }
@@ -1112,27 +1664,29 @@ export async function editarFichaViaje(viajeId, datos, operadorId, ahora = new D
        SET telefono = $1,
            nombre_cliente = $2,
            direccion_id = $3,
-           chofer_id = $4,
-           hora_asignacion = $5,
-           hora_fin = $5,
-           asignado_por = $6,
-           hora_avisado = $7,
-           avisado_por = $8,
-           programado = $9,
-           hora_programada = $10,
-           fecha_turno = $11,
-           tipo_turno = $12,
-           numero = $13,
-           hora_ejecucion = $14,
-           repetir_activo = $15,
-           repetir_modo = $16,
-           repetir_dias = $17,
-           repetir_hora = $18
-       WHERE id = $19`,
+           movil_id = $4,
+           chofer_id = $5,
+           hora_asignacion = $6,
+           hora_fin = $6,
+           asignado_por = $7,
+           hora_avisado = $8,
+           avisado_por = $9,
+           programado = $10,
+           hora_programada = $11,
+           fecha_turno = $12,
+           tipo_turno = $13,
+           numero = $14,
+           hora_ejecucion = $15,
+           repetir_activo = $16,
+           repetir_modo = $17,
+           repetir_dias = $18,
+           repetir_hora = $19
+       WHERE id = $20`,
       [
         nuevoTel,
         nuevoNombreCliente,
         nuevaDirId,
+        nuevoMovilId,
         nuevoChoferId,
         nuevaHoraAsig,
         nuevoAsigPor,
@@ -1499,13 +2053,22 @@ export async function buscarViajesClientes(filtros = {}) {
     condiciones.push(`d.texto_normalizado LIKE ${p}`);
   }
 
+  if (filtros.movilId) {
+    const p = addParam(Number(filtros.movilId));
+    condiciones.push(`v.movil_id = ${p}`);
+  } else if (filtros.movil && String(filtros.movil).trim()) {
+    const mEsc = String(filtros.movil).trim().slice(0, 100).replace(/[%_\\]/g, '\\$&');
+    const p = addParam(`%${mEsc}%`);
+    condiciones.push(`m.nombre ILIKE ${p}`);
+  }
+
   if (filtros.choferId) {
     const p = addParam(Number(filtros.choferId));
     condiciones.push(`v.chofer_id = ${p}`);
   } else if (filtros.chofer && String(filtros.chofer).trim()) {
     const chEsc = String(filtros.chofer).trim().slice(0, 100).replace(/[%_\\]/g, '\\$&');
     const p = addParam(`%${chEsc}%`);
-    condiciones.push(`c.nombre ILIKE ${p}`);
+    condiciones.push(`(c.nombre ILIKE ${p} OR m.nombre ILIKE ${p})`);
   }
 
   if (filtros.operador && String(filtros.operador).trim()) {
@@ -1564,6 +2127,7 @@ export async function buscarViajesClientes(filtros = {}) {
   const baseFrom = `
     FROM viajes v
     JOIN direcciones d ON d.id = v.direccion_id
+    LEFT JOIN moviles m ON m.id = v.movil_id
     LEFT JOIN choferes c ON c.id = v.chofer_id
     LEFT JOIN operadores o ON o.id = v.operador_id
   `;
@@ -1577,6 +2141,7 @@ export async function buscarViajesClientes(filtros = {}) {
     resTopClientes,
     resTopDestinos,
     resTopChoferes,
+    resTopMoviles,
   ] = await Promise.all([
     query(
       `${SELECT_VIAJE}
@@ -1593,7 +2158,8 @@ export async function buscarViajesClientes(filtros = {}) {
          COUNT(*) FILTER (WHERE v.programado AND NOT v.cancelado)::int AS programados,
          COUNT(DISTINCT NULLIF(v.telefono, '')) FILTER (WHERE v.numero IS NOT NULL AND NOT v.cancelado)::int AS clientes_unicos,
          COUNT(DISTINCT v.direccion_id) FILTER (WHERE v.numero IS NOT NULL AND NOT v.cancelado)::int AS destinos_unicos,
-         COUNT(DISTINCT v.chofer_id) FILTER (WHERE v.numero IS NOT NULL AND NOT v.cancelado)::int AS choferes_unicos
+         COUNT(DISTINCT v.chofer_id) FILTER (WHERE v.numero IS NOT NULL AND NOT v.cancelado)::int AS choferes_unicos,
+         COUNT(DISTINCT v.movil_id) FILTER (WHERE v.numero IS NOT NULL AND NOT v.cancelado)::int AS moviles_unicos
        ${baseFrom}
        ${whereBase}`,
       params,
@@ -1683,6 +2249,19 @@ export async function buscarViajesClientes(filtros = {}) {
        LIMIT 20`,
       params,
     ),
+    query(
+      `SELECT
+         v.movil_id,
+         COALESCE(m.nombre, 'Sin móvil') AS movil,
+         COUNT(*)::int AS realizados,
+         COUNT(DISTINCT NULLIF(v.telefono, ''))::int AS clientes_unicos
+       ${baseFrom}
+       ${whereBase ? `${whereBase} AND` : 'WHERE'} v.numero IS NOT NULL AND NOT v.cancelado
+       GROUP BY v.movil_id, m.nombre
+       ORDER BY realizados DESC
+       LIMIT 20`,
+      params,
+    ),
   ]);
 
   return {
@@ -1695,6 +2274,7 @@ export async function buscarViajesClientes(filtros = {}) {
       clientes_unicos: 0,
       destinos_unicos: 0,
       choferes_unicos: 0,
+      moviles_unicos: 0,
     },
     estadisticas: {
       porDia: resPorDia.rows,
@@ -1703,6 +2283,7 @@ export async function buscarViajesClientes(filtros = {}) {
       topClientes: resTopClientes.rows,
       topDestinos: resTopDestinos.rows,
       topChoferes: resTopChoferes.rows,
+      topMoviles: resTopMoviles.rows,
     },
   };
 }
@@ -1864,6 +2445,7 @@ export async function obtenerEstadisticas({
   horaDesde,
   horaHasta,
   tipoTurno,
+  movilId,
   choferId,
   cliente,
 } = {}) {
@@ -1905,6 +2487,10 @@ export async function obtenerEstadisticas({
     condiciones.push(`v.tipo_turno = $${paramIdx++}`);
     params.push(tipoTurno);
   }
+  if (movilId) {
+    condiciones.push(`v.movil_id = $${paramIdx++}`);
+    params.push(Number(movilId));
+  }
   if (choferId) {
     condiciones.push(`v.chofer_id = $${paramIdx++}`);
     params.push(Number(choferId));
@@ -1923,6 +2509,7 @@ export async function obtenerEstadisticas({
     SELECT
       COUNT(v.id)::int AS total_viajes,
       COUNT(DISTINCT v.telefono) FILTER (WHERE COALESCE(v.telefono, '') <> '')::int AS total_clientes,
+      COUNT(DISTINCT v.movil_id) FILTER (WHERE v.movil_id IS NOT NULL)::int AS total_moviles,
       COUNT(DISTINCT v.chofer_id) FILTER (WHERE v.chofer_id IS NOT NULL)::int AS total_choferes,
       COUNT(DISTINCT v.fecha_turno)::int AS dias_activos
     FROM viajes v
@@ -1997,6 +2584,15 @@ export async function obtenerEstadisticas({
     ORDER BY cantidad DESC
   `;
 
+  const qPorMovil = `
+    SELECT m.id, m.nombre, COUNT(v.id)::int AS cantidad
+    FROM viajes v
+    JOIN moviles m ON m.id = v.movil_id
+    ${whereClause}
+    GROUP BY m.id, m.nombre
+    ORDER BY cantidad DESC
+  `;
+
   const qDestinosMapa = `
     SELECT
       d.id,
@@ -2021,6 +2617,7 @@ export async function obtenerEstadisticas({
     resTopDestinos,
     resTopClientes,
     resPorChofer,
+    resPorMovil,
     resDestinosMapa,
   ] = await Promise.all([
     query(qTotales, params),
@@ -2031,10 +2628,11 @@ export async function obtenerEstadisticas({
     query(qTopDestinos, params),
     query(qTopClientes, params),
     query(qPorChofer, params),
+    query(qPorMovil, params),
     query(qDestinosMapa, params),
   ]);
 
-  const totales = resTotales.rows[0] || { total_viajes: 0, total_clientes: 0, total_choferes: 0, dias_activos: 0 };
+  const totales = resTotales.rows[0] || { total_viajes: 0, total_clientes: 0, total_moviles: 0, total_choferes: 0, dias_activos: 0 };
   const totalViajes = Number(totales.total_viajes || 0);
   const diasActivos = Number(totales.dias_activos || 0);
 
@@ -2085,6 +2683,7 @@ export async function obtenerEstadisticas({
     totales: {
       totalViajes,
       totalClientes: Number(totales.total_clientes || 0),
+      totalMoviles: Number(totales.total_moviles || 0),
       totalChoferes: Number(totales.total_choferes || 0),
       diasActivos,
       promedioDiario: diasActivos > 0 ? Number((totalViajes / diasActivos).toFixed(1)) : 0,
@@ -2094,7 +2693,7 @@ export async function obtenerEstadisticas({
     porFecha: resPorFecha.rows,
     porTurno: resPorTurno.rows.map((r) => ({
       tipo: r.tipo,
-      nombre: r.tipo === 'A' ? 'Turno A (03 a 15)' : 'Turno B (15 a 03)',
+      nombre: r.tipo === 'A' ? 'Turno A (06 a 18)' : 'Turno B (18 a 06)',
       cantidad: r.cantidad,
       porcentaje: totalViajes > 0 ? Number(((r.cantidad / totalViajes) * 100).toFixed(1)) : 0,
     })),
@@ -2104,6 +2703,10 @@ export async function obtenerEstadisticas({
       porcentaje: totalViajes > 0 ? Number(((r.cantidad / totalViajes) * 100).toFixed(1)) : 0,
     })),
     porChofer: resPorChofer.rows.map((r) => ({
+      ...r,
+      porcentaje: totalViajes > 0 ? Number(((r.cantidad / totalViajes) * 100).toFixed(1)) : 0,
+    })),
+    porMovil: resPorMovil.rows.map((r) => ({
       ...r,
       porcentaje: totalViajes > 0 ? Number(((r.cantidad / totalViajes) * 100).toFixed(1)) : 0,
     })),

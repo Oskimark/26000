@@ -93,16 +93,16 @@ export default function ModalCambioTurno({ turnos, onCerrar, onSalir }) {
               <div className="alerta-cambio-turno advertencia">
                 <div className="icono-alerta">⚠️</div>
                 <div className="texto-alerta">
-                  <h3>Tienes viajes sin terminar en tu turno, asigna primero un chofer.</h3>
+                  <h3>Tienes viajes sin terminar en tu turno, asigna primero un móvil.</h3>
                   <p>
-                    Hay <b>{info.pendientes.length}</b> viaje(s) activos sin chofer asignado.
-                    Antes de cerrar el turno y salir, tenés que asignarle chofer a cada uno o anularlos.
+                    Hay <b>{info.pendientes.length}</b> viaje(s) activos sin móvil asignado.
+                    Antes de cerrar el turno y salir, tenés que asignarle un móvil a cada uno o anularlos.
                   </p>
                 </div>
               </div>
 
               <div className="seccion-pendientes-cambio">
-                <h4>Viajes sin chofer asignado ({info.pendientes.length})</h4>
+                <h4>Viajes sin móvil asignado ({info.pendientes.length})</h4>
                 <div className="tabla-pendientes-cambio-wrap">
                   <table className="tabla-viajes">
                     <thead>
@@ -126,7 +126,7 @@ export default function ModalCambioTurno({ turnos, onCerrar, onSalir }) {
                   </table>
                 </div>
                 <p className="nota-pie-pendiente">
-                  👉 Cerrá esta ventana, asigná los choferes pendientes en Recepción y volvé a pulsar sobre el Turno para finalizar.
+                  👉 Cerrá esta ventana, asigná los móviles pendientes en Recepción y volvé a pulsar sobre el Turno para finalizar.
                 </p>
               </div>
             </div>
@@ -137,7 +137,7 @@ export default function ModalCambioTurno({ turnos, onCerrar, onSalir }) {
                 <div className="texto-alerta">
                   <h3>No hay viajes pendientes de asignar.</h3>
                   <p>
-                    Todos los viajes del turno tienen chofer asignado. El turno está en condiciones de ser cerrado.
+                    Todos los viajes del turno tienen móvil asignado. El turno está en condiciones de ser cerrado.
                   </p>
                 </div>
               </div>
@@ -147,7 +147,7 @@ export default function ModalCambioTurno({ turnos, onCerrar, onSalir }) {
                   <span className="subtitulo-cambio">Turno que finaliza</span>
                   <h4>Turno {actualEtiqueta}</h4>
                   <p className="stats-turno">
-                    <b>{info.resumen.totalActivos}</b> viaje(s) registrados · <b>{info.resumen.totalChoferes}</b> chofer(es)
+                    <b>{info.resumen.totalActivos}</b> viaje(s) registrados · <b>{info.resumen.totalMoviles ?? 0}</b> móvil(es) · <b>{info.resumen.totalChoferes}</b> chofer(es)
                   </p>
                 </div>
 
@@ -185,7 +185,7 @@ export default function ModalCambioTurno({ turnos, onCerrar, onSalir }) {
               className={hayPendientes ? 'btn btn-bloqueado' : 'btn primario btn-accion-cambio-turno'}
               disabled={hayPendientes || guardando}
               onClick={handleCambiarYSalir}
-              title={hayPendientes ? 'Tienes viajes sin terminar en tu turno, asigna primero un chofer' : 'Finalizar turno y salir'}
+              title={hayPendientes ? 'Tienes viajes sin terminar en tu turno, asigna primero un móvil' : 'Finalizar turno y salir'}
             >
               {guardando ? 'Cambiando turno…' : 'Salir'}
             </button>

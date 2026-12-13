@@ -19,8 +19,43 @@ CREATE TABLE IF NOT EXISTS choferes (
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Choferes que trabajan en cada turno. Un turno se identifica por
--- fecha de inicio + tipo ('A' = 03 a 15, 'B' = 15 a 03 del día siguiente).
+-- Móviles (coches) de la flota.
+CREATE TABLE IF NOT EXISTS moviles (
+  id        SERIAL PRIMARY KEY,
+  nombre    TEXT NOT NULL UNIQUE,
+  activo    BOOLEAN NOT NULL DEFAULT TRUE,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Asignación de móviles y choferes por turno ('A' = 06 a 18, 'B' = 18 a 06 del día siguiente).
+CREATE TABLE IF NOT EXISTS turno_moviles (
+  fecha_turno  DATE NOT NULL,
+  tipo_turno   CHAR(1) NOT NULL CHECK (tipo_turno IN ('A', 'B')),
+  movil_id     INTEGER NOT NULL REFERENCES moviles(id) ON DELETE CASCADE,
+  chofer_id    INTEGER REFERENCES choferes(id) ON DELETE SET NULL,
+  activo       BOOLEAN NOT NULL DEFAULT TRUE,
+  asignado_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  asignado_por INTEGER REFERENCES operadores(id),
+  PRIMARY KEY (fecha_turno, tipo_turno, movil_id)
+);
+CREATE INDEX IF NOT EXISTS idx_turno_moviles_turno ON turno_moviles (fecha_turno, tipo_turno);
+
+-- Historial temporal completo: qué chofer estuvo asignado a cada móvil en cada intervalo [desde, hasta).
+CREATE TABLE IF NOT EXISTS movil_chofer_historial (
+  id          SERIAL PRIMARY KEY,
+  movil_id    INTEGER NOT NULL REFERENCES moviles(id) ON DELETE CASCADE,
+  chofer_id   INTEGER REFERENCES choferes(id) ON DELETE SET NULL,
+  fecha_turno DATE NOT NULL,
+  tipo_turno  CHAR(1) NOT NULL CHECK (tipo_turno IN ('A', 'B')),
+  desde       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  hasta       TIMESTAMPTZ,
+  operador_id INTEGER REFERENCES operadores(id)
+);
+CREATE INDEX IF NOT EXISTS idx_movil_chofer_hist_movil ON movil_chofer_historial (movil_id, desde DESC);
+CREATE INDEX IF NOT EXISTS idx_movil_chofer_hist_turno ON movil_chofer_historial (fecha_turno, tipo_turno, movil_id);
+CREATE INDEX IF NOT EXISTS idx_movil_chofer_hist_chofer ON movil_chofer_historial (chofer_id, desde DESC);
+
+-- Choferes que trabajan en cada turno (conservado por compatibilidad histórica).
 CREATE TABLE IF NOT EXISTS turno_choferes (
   fecha_turno DATE NOT NULL,
   tipo_turno  CHAR(1) NOT NULL CHECK (tipo_turno IN ('A', 'B')),
@@ -42,6 +77,7 @@ CREATE TABLE IF NOT EXISTS viajes (
   telefono        TEXT NOT NULL DEFAULT '',
   nombre_cliente  TEXT NOT NULL DEFAULT '',
   direccion_id    INTEGER NOT NULL REFERENCES direcciones(id),
+  movil_id        INTEGER REFERENCES moviles(id) ON DELETE SET NULL,
   chofer_id       INTEGER REFERENCES choferes(id),
   operador_id     INTEGER REFERENCES operadores(id),      -- quién tomó el llamado
   hora_toma       TIMESTAMPTZ NOT NULL DEFAULT now(),     -- cuándo se tomó el llamado
@@ -68,6 +104,7 @@ CREATE TABLE IF NOT EXISTS viajes (
   viaje_origen_id INTEGER REFERENCES viajes(id) ON DELETE SET NULL,
   CONSTRAINT chk_programado CHECK (NOT programado OR hora_programada IS NOT NULL)
 );
+ALTER TABLE viajes ADD COLUMN IF NOT EXISTS movil_id INTEGER REFERENCES moviles(id) ON DELETE SET NULL;
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS nombre_cliente TEXT NOT NULL DEFAULT '';
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS hora_avisado TIMESTAMPTZ;
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS avisado_por INTEGER REFERENCES operadores(id);
@@ -78,6 +115,7 @@ ALTER TABLE viajes ADD COLUMN IF NOT EXISTS repetir_hora TEXT NOT NULL DEFAULT '
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS viaje_origen_id INTEGER REFERENCES viajes(id) ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_viajes_turno ON viajes (fecha_turno, tipo_turno);
+CREATE INDEX IF NOT EXISTS idx_viajes_movil ON viajes (movil_id);
 CREATE INDEX IF NOT EXISTS idx_viajes_telefono ON viajes (telefono);
 CREATE INDEX IF NOT EXISTS idx_viajes_pendientes ON viajes (hora_programada) WHERE numero IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_viajes_numero ON viajes (fecha_turno, tipo_turno, numero);

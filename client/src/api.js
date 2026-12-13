@@ -13,13 +13,15 @@ export function guardarSesion(s) {
 let alExpirar = () => {};
 export const onSesionExpirada = (fn) => { alExpirar = fn; };
 
-// Seguimiento de asignaciones de chofer en curso para evitar condiciones de carrera con el botón avisar
+// Seguimiento de asignaciones de móvil/chofer en curso para evitar condiciones de carrera con el botón avisar
 const choferesEnVuelo = new Map();
 
-export function registrarChoferEnVuelo(viajeId, choferId, promesa) {
+export function registrarChoferEnVuelo(viajeId, asignadoId, promesa) {
   const numId = Number(viajeId);
+  const idVal = asignadoId != null && asignadoId !== '' ? Number(asignadoId) : null;
   const info = {
-    choferId: choferId != null && choferId !== '' ? Number(choferId) : null,
+    choferId: idVal,
+    movilId: idVal,
     promesa,
     timestamp: Date.now(),
   };
@@ -55,12 +57,12 @@ export async function esperarChoferEnVuelo(viajeId, msMinimo = 350) {
 
 export async function api(ruta, { method = 'GET', body } = {}) {
   const metodoUpper = method.toUpperCase();
-  const matchChofer = metodoUpper === 'PUT' && ruta.match(/^\/viajes\/(\d+)\/chofer$/);
+  const matchAsignacion = metodoUpper === 'PUT' && ruta.match(/^\/viajes\/(\d+)\/(movil|chofer)$/);
   const matchAvisado = metodoUpper === 'PUT' && ruta.match(/^\/viajes\/(\d+)\/avisado$/);
 
   const promesaFetch = (async () => {
-    // Si se intenta avisar un viaje y hay una asignación de chofer en curso para ese viaje,
-    // esperamos a que el chofer termine de persistirse antes de enviar el aviso
+    // Si se intenta avisar un viaje y hay una asignación de móvil/chofer en curso para ese viaje,
+    // esperamos a que termine de persistirse antes de enviar el aviso
     if (matchAvisado && body?.avisado !== false) {
       const vId = Number(matchAvisado[1]);
       const vuelo = choferesEnVuelo.get(vId);
@@ -88,8 +90,9 @@ export async function api(ruta, { method = 'GET', body } = {}) {
     return datos;
   })();
 
-  if (matchChofer) {
-    registrarChoferEnVuelo(matchChofer[1], body?.choferId, promesaFetch);
+  if (matchAsignacion) {
+    const targetId = matchAsignacion[2] === 'movil' ? body?.movilId : body?.choferId;
+    registrarChoferEnVuelo(matchAsignacion[1], targetId, promesaFetch);
   }
 
   return promesaFetch;

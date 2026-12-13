@@ -6,7 +6,7 @@ export const MODULOS_PERMISOS = [
     icono: '📞',
     subpermisos: [
       { id: 'recepcion_toma', nombre: 'Toma de viajes', descripcion: 'Ingresar viajes inmediatos y programados' },
-      { id: 'recepcion_chofer', nombre: 'Asignar chofer', descripcion: 'Asignar y cambiar chofer en la tabla de viajes' },
+      { id: 'recepcion_chofer', nombre: 'Asignar móvil', descripcion: 'Asignar y cambiar móvil en la tabla de viajes' },
       { id: 'recepcion_avisar', nombre: 'Estado de asignación', descripcion: 'Marcar y desmarcar estado asignado del viaje' },
       { id: 'recepcion_cancelar', nombre: 'Anular / Restaurar', descripcion: 'Cancelar viajes o reactivar viajes anulados' },
       { id: 'recepcion_ficha', nombre: 'Editar ficha de viaje', descripcion: 'Modificar datos de viajes ya guardados' },
@@ -14,12 +14,12 @@ export const MODULOS_PERMISOS = [
   },
   {
     id: 'choferes',
-    nombre: 'Choferes del turno',
-    descripcion: 'Gestión de choferes que trabajan en el turno actual',
+    nombre: 'Móviles del turno',
+    descripcion: 'Gestión de móviles activos y choferes asignados a cada coche por turno',
     icono: '🚖',
     subpermisos: [
-      { id: 'choferes_ver', nombre: 'Ver choferes del turno', descripcion: 'Consultar la lista de choferes del turno' },
-      { id: 'choferes_asignar', nombre: 'Modificar choferes del turno', descripcion: 'Agregar o quitar choferes del turno de trabajo' },
+      { id: 'choferes_ver', nombre: 'Ver móviles del turno', descripcion: 'Consultar la lista de móviles y choferes del turno' },
+      { id: 'choferes_asignar', nombre: 'Modificar móviles del turno', descripcion: 'Asignar o cambiar qué chofer conduce cada móvil en el turno' },
     ],
   },
   {
@@ -49,6 +49,7 @@ export const MODULOS_PERMISOS = [
     icono: '⚙️',
     subpermisos: [
       { id: 'admin_choferes', nombre: 'Choferes', descripcion: 'Alta, edición y baja de choferes de la empresa' },
+      { id: 'admin_moviles', nombre: 'Móviles', descripcion: 'Alta, edición, baja de móviles y asignación de choferes por coche' },
       { id: 'admin_operadores', nombre: 'Operadores', descripcion: 'Gestión de usuarios operadores y asignación de permisos' },
       { id: 'admin_calles', nombre: 'Calles y sitios', descripcion: 'Catálogo de calles de San José, alias y referencias' },
       { id: 'admin_configuracion', nombre: 'Configuración', descripcion: 'Aviso previo programado y visualización de campos' },
@@ -88,6 +89,7 @@ export const PERMISOS_DEFAULT_OPERADOR = {
   clientes_exportar: true,
   // Subpermisos Administración
   admin_choferes: false,
+  admin_moviles: false,
   admin_operadores: false,
   admin_calles: false,
   admin_configuracion: false,
@@ -117,6 +119,7 @@ export const PERMISOS_DEFAULT_ADMIN = {
   clientes_ver: true,
   clientes_exportar: true,
   admin_choferes: true,
+  admin_moviles: true,
   admin_operadores: true,
   admin_calles: true,
   admin_configuracion: true,

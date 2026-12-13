@@ -15,7 +15,7 @@ function minutosHasta(iso) {
 }
 
 export default function Recepcion({ turnos, socket, activa }) {
-  const [choferes, setChoferes] = useState([]);
+  const [moviles, setMoviles] = useState([]);
   const [viajes, setViajes] = useState([]);
   const [filtro, setFiltro] = useState(null);
   const [minutosAviso, setMinutosAviso] = useState(5);
@@ -43,11 +43,11 @@ export default function Recepcion({ turnos, socket, activa }) {
   const cargarDatos = useCallback(async () => {
     if (!tActual) return;
     try {
-      const [listaChoferes, datosViajes] = await Promise.all([
-        api(`/turnos/${tActual.fecha}/${tActual.tipo}/choferes`),
+      const [listaMoviles, datosViajes] = await Promise.all([
+        api(`/turnos/${tActual.fecha}/${tActual.tipo}/moviles`),
         api(`/turnos/${tActual.fecha}/${tActual.tipo}/viajes`),
       ]);
-      setChoferes(listaChoferes);
+      setMoviles(listaMoviles || []);
       setViajes(datosViajes.viajes || []);
       if (datosViajes.configuracion?.minutosAvisoProgramado != null) {
         setMinutosAviso(datosViajes.configuracion.minutosAvisoProgramado);
@@ -70,7 +70,7 @@ export default function Recepcion({ turnos, socket, activa }) {
   useEffect(() => {
     if (!socket) return undefined;
     const alRecibirViajes = () => cargarDatos();
-    const alRecibirChoferes = () => cargarDatos();
+    const alRecibirFlota = () => cargarDatos();
     const alRecibirConfig = (cfg) => {
       if (cfg?.minutosAvisoProgramado != null) setMinutosAviso(cfg.minutosAvisoProgramado);
       if (cfg?.mostrarNombreRecepcion != null) setMostrarNombre(cfg.mostrarNombreRecepcion);
@@ -79,30 +79,32 @@ export default function Recepcion({ turnos, socket, activa }) {
     };
 
     socket.on('viajes', alRecibirViajes);
-    socket.on('choferes', alRecibirChoferes);
+    socket.on('moviles', alRecibirFlota);
+    socket.on('choferes', alRecibirFlota);
     socket.on('configuracion', alRecibirConfig);
     return () => {
       socket.off('viajes', alRecibirViajes);
-      socket.off('choferes', alRecibirChoferes);
+      socket.off('moviles', alRecibirFlota);
+      socket.off('choferes', alRecibirFlota);
       socket.off('configuracion', alRecibirConfig);
     };
   }, [socket, cargarDatos]);
 
-  // Todos los viajes sin chofer y no cancelados
-  const todosSinChofer = useMemo(() => {
-    return viajes.filter((v) => !v.chofer_id && !v.cancelado);
+  // Todos los viajes sin móvil (ni chofer legacy) y no cancelados
+  const todosSinAsignar = useMemo(() => {
+    return viajes.filter((v) => !v.movil_id && !v.chofer_id && !v.cancelado);
   }, [viajes]);
 
-  // Programados que entraron en la ventana de aviso previo (o cuya hora ya llegó) y aún no tienen chofer
-  const programadosEnAvisoSinChofer = useMemo(() => {
+  // Programados que entraron en la ventana de aviso previo (o cuya hora ya llegó) y aún no tienen móvil
+  const programadosEnAvisoSinAsignar = useMemo(() => {
     return viajes.filter((v) => {
-      if (!v.programado || v.cancelado || v.chofer_id) return false;
+      if (!v.programado || v.cancelado || v.movil_id || v.chofer_id) return false;
       const mins = minutosHasta(v.hora_programada);
       return v.numero != null || (mins != null && mins <= minutosAviso);
     });
   }, [viajes, minutosAviso]);
 
-  // Programados que entraron en ventana de aviso previo pero aún no fueron avisados al chofer
+  // Programados que entraron en ventana de aviso previo pero aún no fueron avisados
   const programadosEnAvisoSinAvisar = useMemo(() => {
     return viajes.filter((v) => {
       if (!v.programado || v.cancelado || v.hora_avisado) return false;
@@ -115,11 +117,11 @@ export default function Recepcion({ turnos, socket, activa }) {
   // No colocar viajes automáticamente en el panel superior al llegar la hora o aviso previo
   const viajeADespachar = useMemo(() => {
     if (atendiendoManual) {
-      const sigue = todosSinChofer.find((v) => v.id === atendiendoManual.id);
+      const sigue = todosSinAsignar.find((v) => v.id === atendiendoManual.id);
       if (sigue) return sigue;
     }
     return null;
-  }, [atendiendoManual, todosSinChofer]);
+  }, [atendiendoManual, todosSinAsignar]);
 
   function handlePosponer(v) {
     setPospuestos((prev) => new Set([...prev, v.id]));
@@ -147,14 +149,14 @@ export default function Recepcion({ turnos, socket, activa }) {
   }
 
   // Atajos de teclado globales en Recepción:
-  // F2: atender el primer viaje en aviso o sin chofer
+  // F2: atender el primer viaje en aviso o sin móvil
   // F1: volver el foco al formulario
   useEffect(() => {
     if (!activa) return undefined;
     function onKeyDown(e) {
       if (e.key === 'F2') {
         e.preventDefault();
-        const objetivo = programadosEnAvisoSinChofer[0] || todosSinChofer[0];
+        const objetivo = programadosEnAvisoSinAsignar[0] || todosSinAsignar[0];
         if (objetivo) handleAtenderManual(objetivo);
       } else if (e.key === 'F1') {
         e.preventDefault();
@@ -164,10 +166,10 @@ export default function Recepcion({ turnos, socket, activa }) {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activa, programadosEnAvisoSinChofer, todosSinChofer]);
+  }, [activa, programadosEnAvisoSinAsignar, todosSinAsignar]);
 
   const totalViajes = viajes.filter((v) => v.numero != null && !v.cancelado).length;
-  const sinAvisarCount = viajes.filter((v) => !v.cancelado && v.chofer_id && !v.hora_avisado).length;
+  const sinAvisarCount = viajes.filter((v) => !v.cancelado && (v.movil_id || v.chofer_id) && !v.hora_avisado).length;
   const anuladosCount = viajes.filter((v) => v.cancelado).length;
 
   const viajesFiltrados = useMemo(() => {
@@ -219,16 +221,16 @@ export default function Recepcion({ turnos, socket, activa }) {
             <Despacho
               ref={despachoRef}
               viaje={viajeADespachar}
-              choferes={choferes}
+              moviles={moviles}
               mostrarNombre={mostrarNombre}
-              pendientes={todosSinChofer.length}
+              pendientes={todosSinAsignar.length}
               onPosponer={handlePosponer}
               onAsignado={handleAsignado}
             />
           ) : puedeTomar ? (
             <FormViaje
               ref={formRef}
-              choferes={choferes}
+              moviles={moviles}
               minutosAviso={minutosAviso}
               mostrarNombre={mostrarNombre}
               modoFiltro={Boolean(filtro)}
@@ -273,7 +275,7 @@ export default function Recepcion({ turnos, socket, activa }) {
                 </>
               ) : (
                 <>
-                  <b>{totalViajes}</b> activos · <b>{choferes.length}</b> choferes en turno
+                  <b>{totalViajes}</b> activos · <b>{moviles.length}</b> móviles en turno
                   {sinAvisarCount > 0 && (
                     <> · <b style={{ color: '#dc2626' }}>{sinAvisarCount}</b> por asignar</>
                   )}
@@ -295,9 +297,9 @@ export default function Recepcion({ turnos, socket, activa }) {
               )}
             </span>
           </div>
-          {choferes.length === 0 && (
+          {moviles.length === 0 && (
             <div className="alerta-sin-choferes">
-              Atención: No hay choferes asignados a este turno. Podés agregarlos en la pestaña <i>Choferes del turno</i>.
+              Atención: No hay móviles asignados a este turno. Podés habilitarlos en <i>Móviles del turno</i> o en <i>Administración → Móviles</i>.
             </div>
           )}
         </div>
@@ -305,7 +307,7 @@ export default function Recepcion({ turnos, socket, activa }) {
         <div className="tarjeta listado-tarjeta">
           <ListaViajes
             viajes={viajesFiltrados}
-            choferes={choferes}
+            moviles={moviles}
             minutosAviso={minutosAviso}
             mostrarNombre={mostrarNombre}
             editable={true}

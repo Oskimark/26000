@@ -131,9 +131,48 @@ test('Flujo completo del sistema de recepción de viajes', async () => {
         method: 'PUT',
         body: { avisado: true },
       }),
-    /Primero tenés que asignar un chofer/,
-    'No debe permitir avisar si no hay chofer asignado'
+    /Primero tenés que asignar un móvil/,
+    'No debe permitir avisar si no hay móvil asignado'
   );
+
+  // 9b-bis. Flujo de móviles (coches) con historial de chofer por momento
+  const movilNombre = `MOVIL_TEST_${Date.now()}`;
+  const movil = await req('/moviles', {
+    token,
+    method: 'POST',
+    body: { nombre: movilNombre },
+  });
+  assert.ok(movil.id);
+  assert.equal(movil.nombre, movilNombre);
+
+  await req(`/turnos/${t.fecha}/${t.tipo}/moviles/${movil.id}`, {
+    token,
+    method: 'PUT',
+    body: { choferId: chofer.id, activo: true },
+  });
+
+  const movilesTurno = await req(`/turnos/${t.fecha}/${t.tipo}/moviles`, { token });
+  assert.ok(
+    movilesTurno.some((m) => m.id === movil.id && m.chofer_id === chofer.id),
+    'El móvil debe estar activo en el turno con el chofer asignado',
+  );
+
+  const viajePorMovil = await req('/viajes', {
+    token,
+    method: 'POST',
+    body: {
+      telefono: '3415557777',
+      direccion: '450 Artigas',
+      movilId: movil.id,
+      horaProgramada: '',
+    },
+  });
+  assert.equal(viajePorMovil.movil_id, movil.id, 'Debe guardar el móvil asignado');
+  assert.equal(viajePorMovil.movil, movilNombre);
+  assert.equal(viajePorMovil.chofer_id, chofer.id, 'Debe capturar el chofer asignado a ese móvil en ese momento');
+
+  const histMovil = await req(`/moviles/historial?movilId=${movil.id}`, { token });
+  assert.ok(histMovil.length >= 1 && histMovil[0].chofer_id === chofer.id, 'Debe registrar el historial temporal móvil-chofer');
 
   // 9c. Cambiar asignación de chofer reinicia el estado de "Avisar"
   const chofer2 = await req('/choferes', {

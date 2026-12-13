@@ -58,10 +58,9 @@ export function CeldaAvisado({ viaje, editable, puedeAvisar = true }) {
   }
 
   const enVuelo = obtenerChoferEnVuelo(viaje.id);
-  // Si en vuelo se cambió el chofer respecto al que tenía el viaje,
-  // el estado vuelve de inmediato al color no asignado
-  const choferCambio = enVuelo && enVuelo.choferId !== viaje.chofer_id;
-  const fueAvisado = choferCambio ? false : Boolean(viaje.hora_avisado);
+  const asignadoActual = viaje.movil_id ?? viaje.chofer_id ?? null;
+  const asignadoCambio = enVuelo && enVuelo.movilId !== asignadoActual;
+  const fueAvisado = asignadoCambio ? false : Boolean(viaje.hora_avisado);
   const opAvisado = viaje.avisado_por_nombre || '';
 
   async function marcarAvisado(e) {
@@ -86,16 +85,12 @@ export function CeldaAvisado({ viaje, editable, puedeAvisar = true }) {
     // No estaba avisado: se pulsó el botón "Asignar"
     setVerificando(true);
     try {
-      // Dar unos milisegundos suficientes para que se detecte la asignación
-      // o se complete cualquier guardado en curso del chofer
       await esperarChoferEnVuelo(viaje.id, 350);
 
       const enVueloActual = obtenerChoferEnVuelo(viaje.id);
-      const choferEfectivo = enVueloActual ? enVueloActual.choferId : viaje.chofer_id;
+      const efectivo = enVueloActual ? enVueloActual.movilId : (viaje.movil_id || viaje.chofer_id);
 
-      if (!choferEfectivo) {
-        // No hay chofer asignado (o se cambió a sin chofer):
-        // El botón regresa al color anterior (rojo/btn-avisar) indicando la noasignación (sin cartel de alerta)
+      if (!efectivo) {
         return;
       }
 
@@ -105,7 +100,6 @@ export function CeldaAvisado({ viaje, editable, puedeAvisar = true }) {
         body: { avisado: true },
       });
     } catch (err) {
-      // Si el backend no confirma o falla, simplemente regresa al estado previo sin cartel
       console.warn('No se pudo marcar como asignado:', err.message);
     } finally {
       setVerificando(false);
@@ -145,9 +139,9 @@ export function CeldaAvisado({ viaje, editable, puedeAvisar = true }) {
           title={
             fueAvisado
               ? `Asignado a las ${hora(viaje.hora_avisado)}${opAvisado ? ` por ${opAvisado}` : ''} (click para desmarcar)`
-              : viaje.chofer_id
-                ? 'Click para marcar como asignado al chofer'
-                : 'Primero elegí un chofer para poder marcar como asignado'
+              : (viaje.movil_id || viaje.chofer_id)
+                ? 'Click para marcar como asignado al móvil'
+                : 'Primero elegí un móvil para poder marcar como asignado'
           }
         >
           {fueAvisado ? 'Asignado' : verificando ? 'Asignando...' : 'Asignar'}
@@ -166,80 +160,107 @@ export function CeldaAvisado({ viaje, editable, puedeAvisar = true }) {
   );
 }
 
-export function CeldaChofer({ viaje, choferes = [], editable, puedeAsignarChofer = true, onAtender }) {
+export function CeldaMovil({ viaje, moviles = [], editable, puedeAsignar = true, onAtender }) {
   const [guardando, setGuardando] = useState(false);
-  const [choferLocalId, setChoferLocalId] = useState(viaje.chofer_id);
+  const [movilLocalId, setMovilLocalId] = useState(viaje.movil_id);
 
   useEffect(() => {
-    setChoferLocalId(viaje.chofer_id);
-  }, [viaje.chofer_id]);
+    setMovilLocalId(viaje.movil_id);
+  }, [viaje.movil_id]);
 
-  async function cambiarChofer(nuevoId) {
+  async function cambiarMovil(nuevoId) {
     const idNum = nuevoId ? Number(nuevoId) : null;
-    setChoferLocalId(idNum);
+    setMovilLocalId(idNum);
     setGuardando(true);
     try {
-      await api(`/viajes/${viaje.id}/chofer`, {
+      await api(`/viajes/${viaje.id}/movil`, {
         method: 'PUT',
-        body: { choferId: idNum },
+        body: { movilId: idNum },
       });
     } catch (err) {
-      console.warn('Error al cambiar chofer:', err.message);
-      setChoferLocalId(viaje.chofer_id);
+      console.warn('Error al cambiar móvil:', err.message);
+      setMovilLocalId(viaje.movil_id);
     } finally {
       setGuardando(false);
     }
   }
 
-  if (!editable || !puedeAsignarChofer || viaje.cancelado) {
+  if (!editable || !puedeAsignar || viaje.cancelado) {
     return (
       <td>
-        {viaje.chofer || <span className="tenue">Sin asignar</span>}
+        {viaje.movil ? (
+          <div>
+            <b>{viaje.movil}</b>
+            {viaje.chofer && <div className="subtexto-op">{viaje.chofer}</div>}
+          </div>
+        ) : viaje.chofer ? (
+          <div>
+            <b>{viaje.chofer}</b>
+            <div className="subtexto-op">Sin móvil</div>
+          </div>
+        ) : (
+          <span className="tenue">Sin asignar</span>
+        )}
       </td>
     );
   }
 
-  // Asegurar que si el viaje tiene un chofer que no está en el listado del turno actual, igual figure en el select
-  const opciones = [...choferes];
-  const idActual = choferLocalId ?? viaje.chofer_id;
-  if (idActual && !opciones.some((c) => c.id === idActual)) {
-    opciones.unshift({ id: idActual, nombre: viaje.chofer || `Chofer #${idActual}` });
+  // Asegurar que si el viaje tiene un móvil que no está en el listado del turno actual, igual figure en el select
+  const opciones = [...moviles];
+  const idActual = movilLocalId ?? viaje.movil_id;
+  if (idActual && !opciones.some((m) => m.id === idActual)) {
+    opciones.unshift({
+      id: idActual,
+      nombre: viaje.movil || `Móvil #${idActual}`,
+      chofer: viaje.chofer || null,
+    });
   }
+
+  const tieneAsignacion = Boolean(idActual || viaje.chofer_id);
 
   return (
     <td className="col-chofer-celda" onClick={(e) => e.stopPropagation()}>
-      <div className="chofer-celda-acciones">
-        <select
-          className={idActual ? 'select-chofer-tabla asignado' : 'select-chofer-tabla sin-asignar'}
-          value={idActual ?? ''}
-          disabled={guardando}
-          onChange={(e) => cambiarChofer(e.target.value)}
-          title="Asignar o cambiar chofer en cualquier momento (reinicia el estado de Avisar)"
-        >
-          <option value="">Sin asignar</option>
-          {opciones.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.nombre}
-            </option>
-          ))}
-        </select>
-        {!idActual && onAtender && (
-          <button
-            type="button"
-            className="btn chico alerta"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAtender(viaje);
-            }}
-            title="Abrir en panel de despacho (F2)"
+      <div className="celda-movil-stack">
+        <div className="chofer-celda-acciones">
+          <select
+            className={idActual ? 'select-chofer-tabla asignado' : 'select-chofer-tabla sin-asignar'}
+            value={idActual ?? ''}
+            disabled={guardando}
+            onChange={(e) => cambiarMovil(e.target.value)}
+            title="Asignar o cambiar móvil en cualquier momento (reinicia el estado de Asignar)"
           >
-            <kbd>F2</kbd>
-          </button>
+            <option value="">Sin asignar</option>
+            {opciones.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.nombre}{m.chofer ? ` · ${m.chofer}` : ''}
+              </option>
+            ))}
+          </select>
+          {!tieneAsignacion && onAtender && (
+            <button
+              type="button"
+              className="btn chico alerta"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAtender(viaje);
+              }}
+              title="Abrir en panel de despacho (F2)"
+            >
+              <kbd>F2</kbd>
+            </button>
+          )}
+        </div>
+        {viaje.chofer && (
+          <div className="subtexto-op subtexto-chofer-movil" title={`Chofer asignado en ese momento: ${viaje.chofer}`}>
+            👤 {viaje.chofer}
+          </div>
         )}
       </div>
     </td>
   );
 }
+
+export const CeldaChofer = CeldaMovil;
 
 /**
  * Listado del turno: orden invertido (el más nuevo primero en la parte superior,
@@ -248,6 +269,7 @@ export function CeldaChofer({ viaje, choferes = [], editable, puedeAsignarChofer
  */
 export default function ListaViajes({
   viajes,
+  moviles = [],
   choferes = [],
   minutosAviso = 5,
   mostrarNombre = true,
@@ -378,7 +400,7 @@ export default function ListaViajes({
             <th className="col-dir">Dirección</th>
             <th className="col-hora">Hora Inicio</th>
             <th className="col-fin">Asignado</th>
-            <th>Chofer</th>
+            <th>Móvil / Chofer</th>
             <th className="col-avisado">Estado</th>
             <th>{mostrarNombre ? 'Teléfono / Cliente' : 'Teléfono'}</th>
             <th className="col-prog">Programado</th>
@@ -392,8 +414,9 @@ export default function ListaViajes({
             const mins = v.programado ? minutosHasta(v.hora_programada, ahoraMs) : null;
             const enAvisoPrevio =
               esProgPendiente && (mins == null || mins <= minutosAviso);
-            const sinChofer = (!v.chofer_id || esProgPendiente) && !v.cancelado;
-            const asignado = Boolean(v.chofer_id && !esProgPendiente && !v.cancelado);
+            const tieneUnidad = Boolean(v.movil_id || v.chofer_id);
+            const sinChofer = (!tieneUnidad || esProgPendiente) && !v.cancelado;
+            const asignado = Boolean(tieneUnidad && !esProgPendiente && !v.cancelado);
             const esPrimerProgramadoEnEspera = editable && v.id === primerProgramadoEnEsperaId;
             const esRecienCreado = v.id === nuevoViajeId;
             const clases = [
@@ -460,7 +483,7 @@ export default function ListaViajes({
                   <div className="subtexto-op">{v.operador}</div>
                 </td>
                 <CeldaAsignado viaje={v} />
-                <CeldaChofer viaje={v} choferes={choferes} editable={editable} puedeAsignarChofer={puedeAsignarChofer} onAtender={onAtender} />
+                <CeldaMovil viaje={v} moviles={moviles} editable={editable} puedeAsignar={puedeAsignarChofer} onAtender={onAtender} />
                 <CeldaAvisado viaje={v} editable={editable} puedeAvisar={puedeAvisar} />
                 <td>
                   <TelefonoWhatsApp telefono={v.telefono} nombre={mostrarNombre ? v.nombre_cliente : ''} />
@@ -488,7 +511,7 @@ export default function ListaViajes({
                     ) : (
                       <span
                         className="badge-prog-asignado"
-                        title={v.cancelado ? 'Viaje programado anulado' : `Viaje programado asignado a ${v.chofer || 'chofer'}`}
+                        title={v.cancelado ? 'Viaje programado anulado' : `Viaje programado asignado a ${v.movil || v.chofer || 'móvil'}`}
                       >
                         {horaConDia(v.hora_programada)}
                       </span>
@@ -520,6 +543,7 @@ export default function ListaViajes({
       {viajeFichaId != null && (
         <FichaViajeModal
           viajeId={viajeFichaId}
+          moviles={moviles}
           choferes={choferes}
           editable={editable}
           onClose={() => setViajeFichaId(null)}

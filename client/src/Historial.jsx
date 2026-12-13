@@ -9,6 +9,7 @@ export default function Historial({ turnos }) {
   const [fecha, setFecha] = useState(() => turnos?.anterior?.fecha || fechaISO(new Date()));
   const [tipo, setTipo] = useState(() => turnos?.anterior?.tipo || 'A');
   const [datos, setDatos] = useState(null);
+  const [historialMoviles, setHistorialMoviles] = useState([]);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState('');
 
@@ -17,8 +18,12 @@ export default function Historial({ turnos }) {
     setCargando(true);
     setError('');
     try {
-      const res = await api(`/turnos/${fecha}/${tipo}/viajes`);
+      const [res, histMov] = await Promise.all([
+        api(`/turnos/${fecha}/${tipo}/viajes`),
+        api(`/moviles/historial?fecha=${encodeURIComponent(fecha)}&tipoTurno=${encodeURIComponent(tipo)}&limite=200`).catch(() => []),
+      ]);
       setDatos(res);
+      setHistorialMoviles(histMov || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -39,12 +44,13 @@ export default function Historial({ turnos }) {
 
   function exportarCSV() {
     if (!datos?.viajes?.length) return;
-    const encabezados = ['N°', 'Hora inicio', 'Hora programada', 'Hora asignado', 'Chofer', 'Estado', 'Teléfono', 'Cliente', 'Dirección', 'Operador', 'Condición'];
+    const encabezados = ['N°', 'Hora inicio', 'Hora programada', 'Hora asignado', 'Móvil', 'Chofer', 'Estado', 'Teléfono', 'Cliente', 'Dirección', 'Operador', 'Condición'];
     const filas = datos.viajes.map((v) => [
       v.numero != null ? (v.numero_formateado || formatearNumeroViaje(v.numero, v.tipo_turno)) : '',
       v.hora_toma ? new Date(v.hora_toma).toLocaleTimeString('es-AR') : '',
       v.hora_programada ? new Date(v.hora_programada).toLocaleTimeString('es-AR') : '',
       (v.hora_asignacion || v.hora_fin) ? new Date(v.hora_asignacion || v.hora_fin).toLocaleTimeString('es-AR') : '',
+      escaparCeldaCSV(v.movil || 'Sin asignar'),
       escaparCeldaCSV(v.chofer || 'Sin asignar'),
       v.hora_avisado ? new Date(v.hora_avisado).toLocaleTimeString('es-AR') : '',
       escaparCeldaCSV(v.telefono || ''),
@@ -101,6 +107,38 @@ export default function Historial({ turnos }) {
       </div>
 
       {error && <div className="alerta error">{error}</div>}
+
+      {!cargando && historialMoviles.length > 0 && (
+        <div className="tarjeta">
+          <h3 style={{ marginBottom: 10 }}>🚕 Móviles y choferes en este turno ({historialMoviles.length})</h3>
+          <table className="tabla-viajes">
+            <thead>
+              <tr>
+                <th>Móvil</th>
+                <th>Chofer</th>
+                <th>Desde</th>
+                <th>Hasta</th>
+                <th>Registrado por</th>
+              </tr>
+            </thead>
+            <tbody>
+              {historialMoviles.map((h) => (
+                <tr key={h.id}>
+                  <td><b>{h.movil}</b></td>
+                  <td>{h.chofer || <span className="tenue">Sin chofer</span>}</td>
+                  <td>{h.desde ? new Date(h.desde).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '—'}</td>
+                  <td>
+                    {h.hasta
+                      ? new Date(h.hasta).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })
+                      : <span className="chip exito">Vigente</span>}
+                  </td>
+                  <td className="tenue">{h.operador || 'Sistema'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="tarjeta listado-tarjeta">
         {cargando ? (

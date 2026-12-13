@@ -13,7 +13,7 @@ import { tienePermiso } from '../../shared/permisos.js';
 
 const SECCIONES = [
   { id: 'recepcion', nombre: 'Recepción', permiso: 'recepcion' },
-  { id: 'choferes', nombre: 'Choferes del turno', permiso: 'choferes' },
+  { id: 'choferes', nombre: 'Móviles del turno', permiso: 'choferes' },
   { id: 'historial', nombre: 'Historial', permiso: 'historial' },
   { id: 'clientes', nombre: 'Clientes', permiso: 'clientes' },
   { id: 'admin', nombre: 'Administración', permiso: 'admin' },
@@ -177,7 +177,7 @@ export default function App() {
               <Clientes socket={socket} />
             )}
             {seccion === 'admin' && tienePermiso(sesion.operador, 'admin') && (
-              <Admin operadorId={sesion.operador.id} esSuperAdmin={esAdmin} />
+              <Admin operadorId={sesion.operador.id} esSuperAdmin={esAdmin} turnos={turnos} socket={socket} />
             )}
           </>
         )}

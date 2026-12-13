@@ -281,13 +281,24 @@ function ResumenPermisos({ operador }) {
   );
 }
 
-export default function Admin({ operadorId, esSuperAdmin = true }) {
+export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, socket = null }) {
   const sesionOperador = leerSesion()?.operador;
 
   // Choferes
   const [choferes, setChoferes] = useState([]);
   const [nuevoChofer, setNuevoChofer] = useState('');
   const [editChofer, setEditChofer] = useState(null);
+
+  // Móviles (coches) y asignación de chofer por turno
+  const [moviles, setMoviles] = useState([]);
+  const [nuevoMovil, setNuevoMovil] = useState('');
+  const [editMovil, setEditMovil] = useState(null);
+  const [guardandoMovilId, setGuardandoMovilId] = useState(null);
+  const [turnoMovilesSel, setTurnoMovilesSel] = useState('actual');
+  const [historialMoviles, setHistorialMoviles] = useState([]);
+  const [mostrarHistorialMoviles, setMostrarHistorialMoviles] = useState(false);
+  const [filtroHistorialMovilId, setFiltroHistorialMovilId] = useState('');
+  const [cargandoHistorialMoviles, setCargandoHistorialMoviles] = useState(false);
 
   // Operadores
   const [operadores, setOperadores] = useState([]);
@@ -311,6 +322,7 @@ export default function Admin({ operadorId, esSuperAdmin = true }) {
   const SUBTABS_ADMIN = [
     { id: 'estadisticas', nombre: '📊 Estadísticas y Mapas', permiso: 'admin_estadisticas' },
     { id: 'choferes', nombre: `🚖 Choferes (${choferes.length})`, permiso: 'admin_choferes' },
+    { id: 'moviles', nombre: `🚕 Móviles (${moviles.length})`, permiso: 'admin_moviles' },
     { id: 'operadores', nombre: `👥 Operadores (${operadores.length})`, permiso: 'admin_operadores', soloSuperAdmin: true },
     { id: 'calles', nombre: `🗺️ Calles San José (${calles.length})`, permiso: 'admin_calles' },
     { id: 'configuracion', nombre: '⚙️ Configuración', permiso: 'admin_configuracion' },
@@ -360,6 +372,10 @@ export default function Admin({ operadorId, esSuperAdmin = true }) {
   const [mensaje, setMensaje] = useState('');
   const [error, setError] = useState('');
 
+  const turnoMovilesObj = turnoMovilesSel === 'siguiente' && turnos?.siguiente
+    ? turnos.siguiente
+    : turnos?.actual || null;
+
   const cargarChoferes = useCallback(async () => {
     try {
       const data = await api('/choferes');
@@ -368,6 +384,33 @@ export default function Admin({ operadorId, esSuperAdmin = true }) {
       setError(err.message);
     }
   }, []);
+
+  const cargarMoviles = useCallback(async () => {
+    try {
+      const params = turnoMovilesObj
+        ? `?fecha=${encodeURIComponent(turnoMovilesObj.fecha)}&tipo=${encodeURIComponent(turnoMovilesObj.tipo)}`
+        : '';
+      const data = await api(`/moviles${params}`);
+      setMoviles(data);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [turnoMovilesObj]);
+
+  const cargarHistorialMoviles = useCallback(async (movilIdFiltro = filtroHistorialMovilId) => {
+    setCargandoHistorialMoviles(true);
+    try {
+      const params = new URLSearchParams();
+      if (movilIdFiltro) params.set('movilId', String(movilIdFiltro));
+      params.set('limite', '150');
+      const data = await api(`/moviles/historial?${params.toString()}`);
+      setHistorialMoviles(data || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCargandoHistorialMoviles(false);
+    }
+  }, [filtroHistorialMovilId]);
 
   const cargarOperadores = useCallback(async () => {
     try {
@@ -408,14 +451,45 @@ export default function Admin({ operadorId, esSuperAdmin = true }) {
   useEffect(() => {
     cargarConfiguracion();
     cargarCalles();
-  }, [cargarConfiguracion, cargarCalles]);
+    cargarChoferes();
+    cargarMoviles();
+  }, [cargarConfiguracion, cargarCalles, cargarChoferes, cargarMoviles]);
 
   useEffect(() => {
     if (subtab === 'choferes') cargarChoferes();
-    else if (subtab === 'operadores') cargarOperadores();
+    else if (subtab === 'moviles') {
+      cargarMoviles();
+      cargarChoferes();
+      if (mostrarHistorialMoviles) cargarHistorialMoviles();
+    } else if (subtab === 'operadores') cargarOperadores();
     else if (subtab === 'calles') cargarCalles(busquedaCalle);
     else if (subtab === 'configuracion') cargarConfiguracion();
-  }, [subtab, cargarChoferes, cargarOperadores, cargarCalles, busquedaCalle, cargarConfiguracion]);
+  }, [
+    subtab,
+    cargarChoferes,
+    cargarMoviles,
+    cargarHistorialMoviles,
+    mostrarHistorialMoviles,
+    cargarOperadores,
+    cargarCalles,
+    busquedaCalle,
+    cargarConfiguracion,
+  ]);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const alActualizarMoviles = () => {
+      cargarMoviles();
+      if (mostrarHistorialMoviles) cargarHistorialMoviles();
+    };
+    const alActualizarChoferes = () => cargarChoferes();
+    socket.on('moviles', alActualizarMoviles);
+    socket.on('choferes', alActualizarChoferes);
+    return () => {
+      socket.off('moviles', alActualizarMoviles);
+      socket.off('choferes', alActualizarChoferes);
+    };
+  }, [socket, cargarMoviles, cargarChoferes, cargarHistorialMoviles, mostrarHistorialMoviles]);
 
   function mostrarExito(txt) {
     setMensaje(txt);
@@ -522,6 +596,88 @@ export default function Admin({ operadorId, esSuperAdmin = true }) {
     } catch (err) {
       setError(err.message);
     }
+  }
+
+  // --- Móviles Handlers ---
+  async function agregarMovil(e) {
+    e.preventDefault();
+    if (!nuevoMovil.trim()) return;
+    try {
+      await api('/moviles', { method: 'POST', body: { nombre: nuevoMovil } });
+      setNuevoMovil('');
+      mostrarExito('Móvil agregado correctamente');
+      cargarMoviles();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function guardarEdicionMovil(e) {
+    e.preventDefault();
+    if (!editMovil?.nombre?.trim()) return;
+    try {
+      await api(`/moviles/${editMovil.id}`, {
+        method: 'PUT',
+        body: { nombre: editMovil.nombre, activo: editMovil.activo },
+      });
+      setEditMovil(null);
+      mostrarExito('Móvil actualizado');
+      cargarMoviles();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function eliminarMovilItem(movil) {
+    if (!window.confirm(`¿Seguro que querés ELIMINAR el móvil "${movil.nombre}"?`)) return;
+    try {
+      await api(`/moviles/${movil.id}`, { method: 'DELETE' });
+      if (editMovil?.id === movil.id) setEditMovil(null);
+      mostrarExito(`Móvil "${movil.nombre}" eliminado correctamente`);
+      cargarMoviles();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function cambiarChoferDeMovil(movil, nuevoChoferId) {
+    if (!turnoMovilesObj) {
+      setError('No se pudo determinar el turno activo.');
+      return;
+    }
+    const choferIdNum = nuevoChoferId ? Number(nuevoChoferId) : null;
+    setGuardandoMovilId(movil.id);
+    setError('');
+    try {
+      const res = await api(
+        `/turnos/${turnoMovilesObj.fecha}/${turnoMovilesObj.tipo}/moviles/${movil.id}`,
+        {
+          method: 'PUT',
+          body: { choferId: choferIdNum, activo: Boolean(choferIdNum) },
+        },
+      );
+      if (res?.reasignadoDesde && res?.movil?.chofer) {
+        mostrarExito(
+          `${res.movil.chofer} pasó de ${res.reasignadoDesde} a ${movil.nombre} (${turnoMovilesObj.etiqueta})`,
+        );
+      } else if (res?.movil?.chofer) {
+        mostrarExito(`${movil.nombre} asignado a ${res.movil.chofer}`);
+      } else {
+        mostrarExito(`${movil.nombre} quedó sin asignar en este turno`);
+      }
+      await cargarMoviles();
+      if (mostrarHistorialMoviles) cargarHistorialMoviles();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setGuardandoMovilId(null);
+    }
+  }
+
+  function formatearFechaHoraCorta(iso) {
+    if (!iso) return 'Vigente';
+    const d = new Date(iso);
+    return `${d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
   }
 
   // --- Operadores Handlers ---
@@ -732,6 +888,228 @@ export default function Admin({ operadorId, esSuperAdmin = true }) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {subtab === 'moviles' && tienePermiso(sesionOperador, 'admin_moviles') && (
+        <div className="seccion-admin">
+          <div className="tarjeta admin-form-tarjeta">
+            <h3>Nuevo Móvil</h3>
+            <form onSubmit={agregarMovil} className="form-horizontal">
+              <input
+                placeholder="Nombre completo o identificador (ej: MOVIL_01)"
+                value={nuevoMovil}
+                onChange={(e) => setNuevoMovil(e.target.value)}
+              />
+              <button className="btn primario" type="submit">Agregar Móvil</button>
+            </form>
+          </div>
+
+          <div className="tarjeta tabla-admin-tarjeta">
+            <div className="cabecera-moviles-admin">
+              <div className="selector-turno-moviles-admin">
+                <span className="tenue" style={{ fontSize: '0.85rem' }}>Asignación de choferes para:</span>
+                <button
+                  type="button"
+                  className={turnoMovilesSel === 'actual' ? 'btn chico primario' : 'btn chico'}
+                  onClick={() => setTurnoMovilesSel('actual')}
+                >
+                  Turno actual ({turnos?.actual?.etiqueta || '—'})
+                </button>
+                {turnos?.siguiente && (
+                  <button
+                    type="button"
+                    className={turnoMovilesSel === 'siguiente' ? 'btn chico primario' : 'btn chico'}
+                    onClick={() => setTurnoMovilesSel('siguiente')}
+                  >
+                    Próximo turno ({turnos.siguiente.etiqueta})
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn chico"
+                onClick={() => {
+                  const prox = !mostrarHistorialMoviles;
+                  setMostrarHistorialMoviles(prox);
+                  if (prox) {
+                    setFiltroHistorialMovilId('');
+                    cargarHistorialMoviles('');
+                  }
+                }}
+              >
+                {mostrarHistorialMoviles ? '▲ Ocultar historial' : '📜 Historial de asignaciones'}
+              </button>
+            </div>
+
+            {moviles.length === 0 ? (
+              <p className="vacio">Todavía no hay móviles cargados. Agregá el primero arriba (ej: MOVIL_01).</p>
+            ) : (
+              <table className="tabla-viajes">
+                <thead>
+                  <tr>
+                    <th style={{ width: 170 }}>Coche</th>
+                    <th>Chofer</th>
+                    <th style={{ width: 140 }}>Estado</th>
+                    <th style={{ width: 220 }}>Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {moviles.map((m) => {
+                    const choferesOpciones = choferes.filter((c) => c.activo || c.id === m.chofer_id);
+                    const estaEditando = editMovil?.id === m.id;
+                    return (
+                      <tr key={m.id}>
+                        <td>
+                          {estaEditando ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <input
+                                value={editMovil.nombre}
+                                onChange={(e) => setEditMovil({ ...editMovil, nombre: e.target.value })}
+                              />
+                              <label className="label-checkbox">
+                                <input
+                                  type="checkbox"
+                                  checked={editMovil.activo}
+                                  onChange={(e) => setEditMovil({ ...editMovil, activo: e.target.checked })}
+                                />
+                                Activo
+                              </label>
+                            </div>
+                          ) : (
+                            <b>{m.nombre}</b>
+                          )}
+                        </td>
+                        <td>
+                          <select
+                            className={`select-chofer-movil ${m.chofer_id ? 'asignado' : 'sin-asignar'}`}
+                            value={m.chofer_id ?? ''}
+                            disabled={!m.activo || guardandoMovilId === m.id}
+                            onChange={(e) => cambiarChoferDeMovil(m, e.target.value)}
+                            title={m.activo ? 'Elegí qué chofer conduce este móvil en el turno seleccionado' : 'Móvil inactivo'}
+                          >
+                            <option value="">Sin asignar</option>
+                            {choferesOpciones.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.nombre}{!c.activo ? ' (Inactivo)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          {!m.activo ? (
+                            <span className="chip">Inactivo</span>
+                          ) : m.chofer_id ? (
+                            <span className="chip exito">Asignado</span>
+                          ) : m.en_turno ? (
+                            <span className="chip prog">En turno</span>
+                          ) : (
+                            <span className="chip">Sin asignar</span>
+                          )}
+                        </td>
+                        <td>
+                          {estaEditando ? (
+                            <div className="botones-accion-fila">
+                              <button className="btn chico primario" onClick={guardarEdicionMovil}>Guardar</button>
+                              <button className="btn chico" onClick={() => setEditMovil(null)}>Cancelar</button>
+                            </div>
+                          ) : (
+                            <div className="botones-accion-fila">
+                              <button
+                                className="btn chico"
+                                title={`Ver historial de choferes de ${m.nombre}`}
+                                onClick={() => {
+                                  setMostrarHistorialMoviles(true);
+                                  setFiltroHistorialMovilId(String(m.id));
+                                  cargarHistorialMoviles(String(m.id));
+                                }}
+                              >
+                                📜
+                              </button>
+                              <button className="btn chico" onClick={() => setEditMovil(m)}>Editar</button>
+                              <button className="btn chico peligro" onClick={() => eliminarMovilItem(m)}>Eliminar</button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {mostrarHistorialMoviles && (
+            <div className="tarjeta tabla-admin-tarjeta">
+              <div className="cabecera-moviles-admin" style={{ marginBottom: 12 }}>
+                <div>
+                  <h4 style={{ margin: 0 }}>📜 Historial de choferes por móvil</h4>
+                  <span className="tenue" style={{ fontSize: '0.82rem' }}>
+                    Registro cronológico exacto de qué chofer condujo cada coche en cada turno y horario.
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <select
+                    value={filtroHistorialMovilId}
+                    onChange={(e) => {
+                      setFiltroHistorialMovilId(e.target.value);
+                      cargarHistorialMoviles(e.target.value);
+                    }}
+                    style={{ width: 'auto', minWidth: 180 }}
+                  >
+                    <option value="">Todos los móviles</option>
+                    {moviles.map((m) => (
+                      <option key={m.id} value={m.id}>{m.nombre}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn chico"
+                    onClick={() => cargarHistorialMoviles(filtroHistorialMovilId)}
+                  >
+                    🔄 Actualizar
+                  </button>
+                </div>
+              </div>
+
+              {cargandoHistorialMoviles ? (
+                <p className="cargando">Cargando historial de móviles…</p>
+              ) : historialMoviles.length === 0 ? (
+                <p className="vacio">Sin registros históricos para el filtro seleccionado.</p>
+              ) : (
+                <table className="tabla-viajes">
+                  <thead>
+                    <tr>
+                      <th>Móvil</th>
+                      <th>Chofer</th>
+                      <th>Turno</th>
+                      <th>Desde</th>
+                      <th>Hasta</th>
+                      <th>Registrado por</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historialMoviles.map((h) => (
+                      <tr key={h.id}>
+                        <td><b>{h.movil}</b></td>
+                        <td>{h.chofer || <span className="tenue">Sin chofer</span>}</td>
+                        <td>{h.fecha_turno} ({h.tipo_turno})</td>
+                        <td>{formatearFechaHoraCorta(h.desde)}</td>
+                        <td>
+                          {h.hasta ? (
+                            formatearFechaHoraCorta(h.hasta)
+                          ) : (
+                            <span className="chip exito">Vigente</span>
+                          )}
+                        </td>
+                        <td className="tenue">{h.operador || 'Sistema'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
         </div>
       )}
 

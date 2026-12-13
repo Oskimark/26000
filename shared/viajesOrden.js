@@ -47,8 +47,8 @@ export function calcularPrioridadViaje(v, minutosAviso = 5, ahoraMs = Date.now()
     return 3;
   }
 
-  // Un viaje inmediato (o ya numerado) sin chofer asignado se mantiene arriba (Prioridad 1)
-  if (!v.chofer_id) {
+  // Un viaje inmediato (o ya numerado) sin móvil ni chofer asignado se mantiene arriba (Prioridad 1)
+  if (!v.movil_id && !v.chofer_id) {
     return 1;
   }
 
@@ -188,20 +188,36 @@ export function coincideViajeConFiltro(v, filtro) {
     if (!coincideTodas) return false;
   }
 
-  // 4. Chofer
-  if (filtro.choferTocado) {
+  // 4. Móvil / Chofer
+  if (filtro.movilTocado) {
+    if (filtro.movilId !== null && filtro.movilId !== undefined) {
+      if (Number(v.movil_id) !== Number(filtro.movilId)) return false;
+    } else if (filtro.movilTexto && filtro.movilTexto.trim()) {
+      const mTexto = normalizarTexto(filtro.movilTexto);
+      if (mTexto === 'sin asignar') {
+        if (v.movil_id != null || v.chofer_id != null) return false;
+      } else {
+        const mViaje = normalizarTexto(v.movil || '');
+        const chViaje = normalizarTexto(v.chofer || '');
+        if (!mViaje.includes(mTexto) && !chViaje.includes(mTexto)) return false;
+      }
+    } else {
+      if (v.movil_id != null || v.chofer_id != null) return false;
+    }
+  } else if (filtro.choferTocado) {
     if (filtro.choferId !== null && filtro.choferId !== undefined) {
       if (Number(v.chofer_id) !== Number(filtro.choferId)) return false;
     } else if (filtro.choferTexto && filtro.choferTexto.trim()) {
       const chTexto = normalizarTexto(filtro.choferTexto);
       if (chTexto === 'sin asignar') {
-        if (v.chofer_id != null) return false;
+        if (v.chofer_id != null || v.movil_id != null) return false;
       } else {
         const chViaje = normalizarTexto(v.chofer || '');
-        if (!chViaje.includes(chTexto)) return false;
+        const mViaje = normalizarTexto(v.movil || '');
+        if (!chViaje.includes(chTexto) && !mViaje.includes(chTexto)) return false;
       }
     } else {
-      if (v.chofer_id != null) return false;
+      if (v.chofer_id != null || v.movil_id != null) return false;
     }
   }
 
@@ -238,6 +254,7 @@ export function filtrarViajes(viajes, filtro) {
     (filtro.telefono && filtro.telefono.trim()) ||
     (filtro.nombre && filtro.nombre.trim()) ||
     (filtro.direccion && filtro.direccion.trim()) ||
+    filtro.movilTocado ||
     filtro.choferTocado ||
     (filtro.hora && filtro.hora.trim())
   );

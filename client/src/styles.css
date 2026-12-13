@@ -3620,3 +3620,64 @@ button.turno-actual.btn-turno-header:hover {
     overflow-y: visible;
   }
 }
+
+/* Módulo Móviles (Administración y Móviles del turno) */
+.cabecera-moviles-admin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.selector-turno-moviles-admin {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.select-chofer-movil {
+  max-width: 300px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.select-chofer-movil.asignado {
+  border-color: #86efac;
+  background-color: #f0fdf4;
+  color: #14532d;
+}
+
+.select-chofer-movil.sin-asignar {
+  color: var(--texto-secundario);
+}
+
+.celda-movil-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.subtexto-chofer-movil {
+  font-size: 0.74rem;
+  line-height: 1.15;
+  padding-left: 2px;
+}
+
+.fila-movil-inactivo td {
+  opacity: 0.72;
+}
+
+.tema-oscuro .select-chofer-movil.asignado {
+  background-color: rgba(22, 101, 52, 0.28);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #dcfce7;
+}
+
+.tema-oscuro .select-chofer-movil.sin-asignar {
+  background-color: #1e293b;
+  color: #94a3b8;
+}

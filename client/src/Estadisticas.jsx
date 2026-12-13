@@ -31,6 +31,7 @@ export default function Estadisticas() {
   const [horaDesde, setHoraDesde] = useState(0);
   const [horaHasta, setHoraHasta] = useState(23);
   const [tipoTurno, setTipoTurno] = useState('');
+  const [movilId, setMovilId] = useState('');
   const [choferId, setChoferId] = useState('');
   const [cliente, setCliente] = useState('');
   const [filtrosPlegados, setFiltrosPlegados] = useState(false);
@@ -39,11 +40,15 @@ export default function Estadisticas() {
   const [datos, setDatos] = useState(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
+  const [moviles, setMoviles] = useState([]);
   const [choferes, setChoferes] = useState([]);
   const [destinoSeleccionado, setDestinoSeleccionado] = useState(null);
 
-  // Cargar lista de choferes para el selector
+  // Cargar listas de móviles y choferes para los selectores
   useEffect(() => {
+    api('/moviles')
+      .then((lista) => setMoviles(lista || []))
+      .catch(() => {});
     api('/choferes')
       .then((lista) => setChoferes(lista || []))
       .catch(() => {});
@@ -125,6 +130,7 @@ export default function Estadisticas() {
     setHoraDesde(0);
     setHoraHasta(23);
     setTipoTurno('');
+    setMovilId('');
     setChoferId('');
     setCliente('');
   }
@@ -145,6 +151,7 @@ export default function Estadisticas() {
         params.set('horaHasta', String(horaHasta));
       }
       if (tipoTurno) params.set('tipoTurno', tipoTurno);
+      if (movilId) params.set('movilId', String(movilId));
       if (choferId) params.set('choferId', String(choferId));
       if (cliente.trim()) params.set('cliente', cliente.trim());
 
@@ -155,7 +162,7 @@ export default function Estadisticas() {
     } finally {
       setCargando(false);
     }
-  }, [desde, hasta, diasSeleccionados, horaDesde, horaHasta, tipoTurno, choferId, cliente]);
+  }, [desde, hasta, diasSeleccionados, horaDesde, horaHasta, tipoTurno, movilId, choferId, cliente]);
 
   useEffect(() => {
     cargarEstadisticas();
@@ -369,9 +376,22 @@ export default function Estadisticas() {
               </div>
             </div>
 
+            {/* Móvil */}
+            <div className="campo-filtro">
+              <label>🚕 Filtrar por Móvil:</label>
+              <select value={movilId} onChange={(e) => setMovilId(e.target.value)}>
+                <option value="">Todos los móviles ({moviles.length})</option>
+                {moviles.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.nombre} {!m.activo ? '(Inactivo)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Chofer */}
             <div className="campo-filtro">
-              <label>🚖 Filtrar por Chofer:</label>
+              <label>👤 Filtrar por Chofer:</label>
               <select value={choferId} onChange={(e) => setChoferId(e.target.value)}>
                 <option value="">Todos los choferes ({choferes.length})</option>
                 {choferes.map((c) => (
@@ -422,8 +442,10 @@ export default function Estadisticas() {
         </div>
 
         <div className="tarjeta-kpi">
-          <span className="kpi-etiqueta">Choferes en Actividad</span>
-          <b className="kpi-valor">{datos?.totales?.totalChoferes ?? '—'}</b>
+          <span className="kpi-etiqueta">Móviles / Choferes</span>
+          <b className="kpi-valor">
+            {datos?.totales ? `${datos.totales.totalMoviles ?? 0} / ${datos.totales.totalChoferes ?? 0}` : '—'}
+          </b>
           <span className="kpi-sub">con viajes asignados</span>
         </div>
 

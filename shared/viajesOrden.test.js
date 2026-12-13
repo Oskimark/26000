@@ -427,3 +427,63 @@ test('filtrarViajes filtra correctamente por teléfono, dirección, chofer y nom
   const fTodos = filtrarViajes(lista, { telefono: '', direccion: '', choferTocado: false });
   assert.equal(fTodos.length, 3);
 });
+
+test('prioridad y filtro de viajes asignados por móvil (con y sin chofer)', () => {
+  const ahora = new Date('2026-12-13T19:00:00-03:00').getTime();
+  const viajes = [
+    {
+      id: 1,
+      numero: 1,
+      movil_id: 101,
+      movil: 'MOVIL_01',
+      chofer_id: 5,
+      chofer: 'Figueroa Ruben',
+      hora_toma: '2026-12-13T18:10:00-03:00',
+      hora_avisado: '2026-12-13T18:10:00-03:00',
+      fecha_turno: '2026-12-13',
+      tipo_turno: 'B',
+    },
+    {
+      id: 2,
+      numero: 2,
+      movil_id: null,
+      movil: null,
+      chofer_id: null,
+      chofer: null,
+      hora_toma: '2026-12-13T18:20:00-03:00',
+      fecha_turno: '2026-12-13',
+      tipo_turno: 'B',
+    },
+    {
+      id: 3,
+      numero: 3,
+      movil_id: 102,
+      movil: 'MOVIL_02',
+      chofer_id: null,
+      chofer: null,
+      hora_toma: '2026-12-13T18:25:00-03:00',
+      hora_avisado: '2026-12-13T18:25:00-03:00',
+      fecha_turno: '2026-12-13',
+      tipo_turno: 'B',
+    },
+  ];
+
+  // El viaje 3 tiene movil_id aunque no tenga chofer_id -> Prioridad 2 (asignado)
+  assert.equal(calcularPrioridadViaje(viajes[2], 5, ahora), 2);
+  // El viaje 2 sin móvil ni chofer -> Prioridad 1 (urgente)
+  assert.equal(calcularPrioridadViaje(viajes[1], 5, ahora), 1);
+
+  const ordenados = ordenarViajesVisuales(viajes, 5, ahora);
+  assert.equal(ordenados[0].id, 2, 'Sin móvil queda primero');
+  assert.equal(ordenados[1].id, 3, 'Móvil más reciente queda debajo');
+  assert.equal(ordenados[2].id, 1);
+
+  // Filtrar por movilId
+  assert.equal(filtrarViajes(viajes, { movilTocado: true, movilId: 101 }).length, 1);
+  // Filtrar por texto de móvil
+  assert.equal(filtrarViajes(viajes, { movilTocado: true, movilTexto: 'MOVIL_02' })[0].id, 3);
+  // Filtrar por texto de chofer en campo móvil
+  assert.equal(filtrarViajes(viajes, { movilTocado: true, movilTexto: 'Figueroa' })[0].id, 1);
+  // Filtrar por sin asignar
+  assert.equal(filtrarViajes(viajes, { movilTocado: true, movilId: null })[0].id, 2);
+});

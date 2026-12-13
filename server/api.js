@@ -11,12 +11,14 @@ import {
 } from './auth.js';
 import { normalizarPermisos, tienePermiso } from '../shared/permisos.js';
 import {
-  ErrorNegocio, crearViaje, listarTurno, listarViajesRecepcion, listarProgramadosFuturos, asignarChofer,
+  ErrorNegocio, crearViaje, listarTurno, listarViajesRecepcion, listarProgramadosFuturos, asignarChofer, asignarMovil,
   registrarFin, registrarAvisado, cambiarCancelacion, sugerirDirecciones, obtenerViaje,
   obtenerFichaViaje, editarFichaViaje, obtenerNombrePorTelefono,
   buscarViajesClientes, obtenerConfiguracion, actualizarConfiguracion, ejecutarProgramadosVencidos,
   listarCalles, crearCalle, actualizarCalle, eliminarCalle, restaurarCatalogoCalles,
   obtenerTurnoActual, obtenerInfoCambioTurno, avanzarTurnoManual, obtenerEstadisticas,
+  listarMoviles, crearMovil, actualizarMovil, eliminarMovil, listarMovilesTurno,
+  asignarChoferAMovilEnTurno, copiarMovilesDeTurno, obtenerHistorialMoviles,
 } from './viajes.js';
 import { turnoDe, turnoSiguiente, turnoAnterior, proximoTurnoSegunReloj, describirTurno, validarTurno } from '../shared/turnos.js';
 
@@ -141,6 +143,7 @@ export function crearApi({ notificar }) {
   api.post('/turnos/cambiar', requierePermiso('recepcion'), a(async (req, res) => {
     const { actual, nuevo } = await avanzarTurnoManual(req.operador.id);
     notificar('turno', describirTurno(nuevo));
+    notificar('moviles', nuevo);
     res.json({ ok: true, nuevo: describirTurno(nuevo), anterior: describirTurno(actual) });
   }));
 
@@ -173,6 +176,38 @@ export function crearApi({ notificar }) {
     }
     notificar('choferes', t);
     res.json({ ok: true });
+  }));
+
+  const requiereGestionMovilesTurno = (req, res, next) => {
+    if (tienePermiso(req.operador, 'choferes_asignar') || tienePermiso(req.operador, 'admin_moviles')) {
+      return next();
+    }
+    return next(new ErrorNegocio('No tenés permisos para modificar los móviles del turno', 403));
+  };
+
+  api.get('/turnos/:fecha/:tipo/moviles', a(async (req, res) => {
+    const t = turnoDeParams(req);
+    res.json(await listarMovilesTurno(t));
+  }));
+
+  api.put('/turnos/:fecha/:tipo/moviles/:movilId', requiereGestionMovilesTurno, a(async (req, res) => {
+    const t = turnoDeParams(req);
+    const movilId = Number(req.params.movilId);
+    if (!movilId) throw new ErrorNegocio('ID de móvil inválido');
+    const resultado = await asignarChoferAMovilEnTurno(t, movilId, req.body || {}, req.operador.id);
+    notificar('moviles', t);
+    res.json(resultado);
+  }));
+
+  api.post('/turnos/:fecha/:tipo/moviles/copiar', requiereGestionMovilesTurno, a(async (req, res) => {
+    const t = turnoDeParams(req);
+    const { fechaOrigen, tipoOrigen } = req.body || {};
+    const origen = validarTurno(fechaOrigen, tipoOrigen)
+      ? { fecha: fechaOrigen, tipo: tipoOrigen }
+      : turnoAnterior(t);
+    const resultado = await copiarMovilesDeTurno(t, origen, req.operador.id);
+    notificar('moviles', t);
+    res.json(resultado);
   }));
 
   api.get('/turnos/:fecha/:tipo/viajes', a(async (req, res) => {
@@ -221,8 +256,16 @@ export function crearApi({ notificar }) {
     res.json(resultado);
   }));
 
+  api.put('/viajes/:id/movil', requierePermiso('recepcion_chofer'), a(async (req, res) => {
+    const viaje = await asignarMovil(Number(req.params.id), req.body?.movilId, req.operador.id);
+    notificar('viajes', { id: viaje.id });
+    res.json(viaje);
+  }));
+
   api.put('/viajes/:id/chofer', requierePermiso('recepcion_chofer'), a(async (req, res) => {
-    const viaje = await asignarChofer(Number(req.params.id), req.body?.choferId, req.operador.id);
+    const viaje = req.body?.movilId !== undefined
+      ? await asignarMovil(Number(req.params.id), req.body.movilId, req.operador.id)
+      : await asignarChofer(Number(req.params.id), req.body?.choferId, req.operador.id);
     notificar('viajes', { id: viaje.id });
     res.json(viaje);
   }));
@@ -290,12 +333,44 @@ export function crearApi({ notificar }) {
     if (!id) throw new ErrorNegocio('ID de chofer inválido');
     const eliminado = await transaccion(async (client) => {
       await client.query('DELETE FROM turno_choferes WHERE chofer_id = $1', [id]);
+      await client.query('UPDATE turno_moviles SET chofer_id = NULL WHERE chofer_id = $1', [id]);
+      await client.query('UPDATE movil_chofer_historial SET hasta = now() WHERE chofer_id = $1 AND hasta IS NULL', [id]);
       await client.query('UPDATE viajes SET chofer_id = NULL WHERE chofer_id = $1', [id]);
       const { rows } = await client.query('DELETE FROM choferes WHERE id = $1 RETURNING id, nombre', [id]);
       if (!rows[0]) throw new ErrorNegocio('Chofer inexistente', 404);
       return rows[0];
     });
     notificar('choferes');
+    notificar('moviles');
+    notificar('viajes');
+    res.json(eliminado);
+  }));
+
+  // ---------- Móviles ----------
+  api.get('/moviles/historial', a(async (req, res) => {
+    res.json(await obtenerHistorialMoviles(req.query));
+  }));
+
+  api.get('/moviles', a(async (req, res) => {
+    res.json(await listarMoviles({ fecha: req.query.fecha, tipo: req.query.tipo }));
+  }));
+
+  api.post('/moviles', requierePermiso('admin_moviles'), a(async (req, res) => {
+    const movil = await crearMovil(req.body || {}, req.operador.id);
+    notificar('moviles');
+    res.status(201).json(movil);
+  }));
+
+  api.put('/moviles/:id', requierePermiso('admin_moviles'), a(async (req, res) => {
+    const movil = await actualizarMovil(Number(req.params.id), req.body || {});
+    notificar('moviles');
+    notificar('viajes');
+    res.json(movil);
+  }));
+
+  api.delete('/moviles/:id', requierePermiso('admin_moviles'), a(async (req, res) => {
+    const eliminado = await eliminarMovil(Number(req.params.id));
+    notificar('moviles');
     notificar('viajes');
     res.json(eliminado);
   }));

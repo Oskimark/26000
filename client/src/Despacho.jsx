@@ -1,39 +1,38 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api } from './api.js';
-import { CampoChofer } from './Campos.jsx';
+import { CampoMovil } from './Campos.jsx';
 import { hora, formatearNumeroViaje } from './formato.js';
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
 
 /**
- * Llegó la hora de un viaje programado: se muestran sus datos y se pide el chofer.
+ * Llegó la hora de un viaje programado o sin móvil: se muestran sus datos y se pide el móvil.
  * Enter asigna · Esc pospone (para atender otro llamado).
  */
 const Despacho = forwardRef(function Despacho(
-  { viaje, choferes, pendientes, mostrarNombre = true, onPosponer, onAsignado },
+  { viaje, moviles = [], pendientes, mostrarNombre = true, onPosponer, onAsignado },
   ref,
 ) {
-  const [choferId, setChoferId] = useState(null);
+  const [movilId, setMovilId] = useState(null);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
-  const choferRef = useRef(null);
-  // Chofer elegido en un render anterior (el primer Enter elige, el segundo asigna)
-  const choferIdPrevio = useRef(null);
-  choferIdPrevio.current = choferId;
+  const movilRef = useRef(null);
+  const movilIdPrevio = useRef(null);
+  movilIdPrevio.current = movilId;
 
-  useImperativeHandle(ref, () => ({ focus: () => choferRef.current?.focus() }));
+  useImperativeHandle(ref, () => ({ focus: () => movilRef.current?.focus() }));
 
   useEffect(() => {
-    setChoferId(null);
+    setMovilId(null);
     setError('');
-    const t = setTimeout(() => choferRef.current?.focus(), 0);
+    const t = setTimeout(() => movilRef.current?.focus(), 0);
     return () => clearTimeout(t);
   }, [viaje.id]);
 
-  async function asignar(id = choferId) {
-    if (!id) { setError('Elegí un chofer'); choferRef.current?.focus(); return; }
+  async function asignar(id = movilId) {
+    if (!id) { setError('Elegí un móvil'); movilRef.current?.focus(); return; }
     setGuardando(true);
     try {
-      await api(`/viajes/${viaje.id}/chofer`, { method: 'PUT', body: { choferId: id } });
+      await api(`/viajes/${viaje.id}/movil`, { method: 'PUT', body: { movilId: id } });
       onAsignado?.(viaje);
     } catch (err) {
       setError(err.message);
@@ -58,7 +57,7 @@ const Despacho = forwardRef(function Despacho(
           </>
         ) : (
           <>
-            <b>ASIGNAR CHOFER · VIAJE N° {viaje.numero_formateado || formatearNumeroViaje(viaje.numero, viaje.tipo_turno)}</b>
+            <b>ASIGNAR MÓVIL · VIAJE N° {viaje.numero_formateado || formatearNumeroViaje(viaje.numero, viaje.tipo_turno)}</b>
             <span>iniciado a las {hora(viaje.hora_toma)}</span>
           </>
         )}
@@ -77,14 +76,14 @@ const Despacho = forwardRef(function Despacho(
           <div className="dato dato-grande">{viaje.direccion}</div>
         </div>
         <label className="campo campo-chofer">
-          <span>Chofer</span>
-          <CampoChofer
-            ref={choferRef}
-            choferes={choferes}
-            choferId={choferId}
+          <span>Móvil</span>
+          <CampoMovil
+            ref={movilRef}
+            moviles={moviles}
+            movilId={movilId}
             incluirSinAsignar={false}
-            onCambio={setChoferId}
-            onListo={() => { if (choferIdPrevio.current) asignar(choferIdPrevio.current); }}
+            onCambio={setMovilId}
+            onListo={() => { if (movilIdPrevio.current) asignar(movilIdPrevio.current); }}
           />
         </label>
         <div className="despacho-acciones">
@@ -101,7 +100,7 @@ const Despacho = forwardRef(function Despacho(
         {error ? <span className="error">{error}</span> : (
           <span className="ayuda">
             Tomado por {viaje.operador || '—'} a las {hora(viaje.hora_toma)}.
-            Elegí el chofer y <kbd>Enter</kbd> para asignar (un segundo <kbd>Enter</kbd> confirma).
+            Elegí el móvil y <kbd>Enter</kbd> para asignar (un segundo <kbd>Enter</kbd> confirma).
           </span>
         )}
       </div>
