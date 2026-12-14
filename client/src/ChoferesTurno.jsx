@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api, leerSesion } from './api.js';
 import { tienePermiso } from '../../shared/permisos.js';
+import { limpiarMovilDeNombreChofer } from './formato.js';
 
 function formatearHoraCorta(iso) {
   if (!iso) return 'Vigente';
@@ -232,7 +233,7 @@ export default function ChoferesTurno({ turnos, socket }) {
                         <option value="">Sin asignar</option>
                         {opciones.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.nombre}
+                            {limpiarMovilDeNombreChofer(c.nombre)}
                           </option>
                         ))}
                       </select>
@@ -271,7 +272,7 @@ export default function ChoferesTurno({ turnos, socket }) {
               {historialTurno.map((h) => (
                 <tr key={h.id}>
                   <td><b>{h.movil}</b></td>
-                  <td>{h.chofer || <span className="tenue">Sin chofer</span>}</td>
+                  <td>{h.chofer ? limpiarMovilDeNombreChofer(h.chofer) : <span className="tenue">Sin chofer</span>}</td>
                   <td>{formatearHoraCorta(h.desde)}</td>
                   <td>
                     {h.hasta ? formatearHoraCorta(h.hasta) : <span className="chip exito">Vigente</span>}

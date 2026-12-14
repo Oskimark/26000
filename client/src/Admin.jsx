@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Estadisticas from './Estadisticas.jsx';
 import { api, leerSesion } from './api.js';
 import { leerTema, guardarTema } from './tema.js';
+import { limpiarMovilDeNombreChofer } from './formato.js';
 import {
   MODULOS_PERMISOS,
   PERMISOS_DISPONIBLES,
@@ -991,7 +992,7 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
                             <option value="">Sin asignar</option>
                             {choferesOpciones.map((c) => (
                               <option key={c.id} value={c.id}>
-                                {c.nombre}{!c.activo ? ' (Inactivo)' : ''}
+                                {limpiarMovilDeNombreChofer(c.nombre)}{!c.activo ? ' (Inactivo)' : ''}
                               </option>
                             ))}
                           </select>
@@ -1092,7 +1093,7 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
                     {historialMoviles.map((h) => (
                       <tr key={h.id}>
                         <td><b>{h.movil}</b></td>
-                        <td>{h.chofer || <span className="tenue">Sin chofer</span>}</td>
+                        <td>{h.chofer ? limpiarMovilDeNombreChofer(h.chofer) : <span className="tenue">Sin chofer</span>}</td>
                         <td>{h.fecha_turno} ({h.tipo_turno})</td>
                         <td>{formatearFechaHoraCorta(h.desde)}</td>
                         <td>

@@ -3,7 +3,7 @@ import { api, leerSesion } from './api.js';
 import ListaViajes from './ListaViajes.jsx';
 import { fechaISO } from '../../shared/turnos.js';
 import { tienePermiso } from '../../shared/permisos.js';
-import { formatearNumeroViaje } from './formato.js';
+import { formatearNumeroViaje, limpiarMovilDeNombreChofer } from './formato.js';
 
 export default function Historial({ turnos }) {
   const [fecha, setFecha] = useState(() => turnos?.anterior?.fecha || fechaISO(new Date()));
@@ -125,7 +125,7 @@ export default function Historial({ turnos }) {
               {historialMoviles.map((h) => (
                 <tr key={h.id}>
                   <td><b>{h.movil}</b></td>
-                  <td>{h.chofer || <span className="tenue">Sin chofer</span>}</td>
+                  <td>{h.chofer ? limpiarMovilDeNombreChofer(h.chofer) : <span className="tenue">Sin chofer</span>}</td>
                   <td>{h.desde ? new Date(h.desde).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '—'}</td>
                   <td>
                     {h.hasta

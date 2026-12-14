@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api } from './api.js';
+import { limpiarMovilDeNombreChofer } from './formato.js';
 
 const normalizar = (s) =>
   String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
@@ -269,7 +270,7 @@ export const CampoMovil = forwardRef(function CampoMovil(
               {c.id === null ? (
                 <small>por defecto</small>
               ) : c.chofer ? (
-                <small>{c.chofer}</small>
+                <small>{limpiarMovilDeNombreChofer(c.chofer)}</small>
               ) : null}
             </li>
           ))}

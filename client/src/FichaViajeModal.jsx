@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api, leerSesion } from './api.js';
-import { hora, formatearNumeroViaje } from './formato.js';
+import { hora, formatearNumeroViaje, limpiarMovilDeNombreChofer } from './formato.js';
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
 import { tienePermiso } from '../../shared/permisos.js';
 
@@ -311,7 +311,9 @@ export default function FichaViajeModal({
                 <div className="ficha-tiempo-card">
                   <span className="ficha-tiempo-etiqueta">Asignado (Móvil / Chofer)</span>
                   <b className="ficha-tiempo-valor">
-                    {viaje.movil ? `${viaje.movil}${viaje.chofer ? ` · ${viaje.chofer}` : ''}` : viaje.chofer || 'Sin asignar'}
+                    {viaje.movil
+                      ? `${viaje.movil}${viaje.chofer ? ` · ${limpiarMovilDeNombreChofer(viaje.chofer)}` : ''}`
+                      : viaje.chofer || 'Sin asignar'}
                   </b>
                   <span className="ficha-tiempo-operador">
                     {viaje.hora_asignacion ? formatearFechaHoraCompleta(viaje.hora_asignacion) : '—'}
@@ -384,11 +386,14 @@ export default function FichaViajeModal({
                     }}
                   >
                     <option value="">Sin asignar</option>
-                    {todosMoviles.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.nombre}{m.chofer ? ` · ${m.chofer}` : ''}
-                      </option>
-                    ))}
+                    {todosMoviles.map((m) => {
+                      const choferLimpio = limpiarMovilDeNombreChofer(m.chofer);
+                      return (
+                        <option key={m.id} value={m.id}>
+                          {m.nombre}{choferLimpio ? ` · ${choferLimpio}` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </label>
 

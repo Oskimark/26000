@@ -26,3 +26,17 @@ export function formatearNumeroViaje(numero, tipoTurno = 'A') {
 }
 
 export const turnoKey = (t) => (t ? `${t.fecha}/${t.tipo}` : '');
+
+/**
+ * Quita visualmente el sufijo redundante de móvil/coche (ej. "movil 6", "(Móvil 14)", "MOVIL_12")
+ * al mostrar el nombre del chofer junto al móvil asignado.
+ */
+export function limpiarMovilDeNombreChofer(nombre) {
+  const texto = String(nombre ?? '').trim();
+  if (!texto) return '';
+  const limpio = texto
+    .replace(/\s*[-–—·(/]*\s*\b(?:m[oó]vil|coche)\s*[_#º°.-]?\s*\d+\s*\)?\s*$/i, '')
+    .replace(/\s*[-–—·(]+\s*$/, '')
+    .trim();
+  return limpio || texto;
+}

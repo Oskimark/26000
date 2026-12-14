@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { api, leerSesion, obtenerChoferEnVuelo, esperarChoferEnVuelo } from './api.js';
-import { hora, horaConDia, formatearNumeroViaje } from './formato.js';
+import { hora, horaConDia, formatearNumeroViaje, limpiarMovilDeNombreChofer } from './formato.js';
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
 import FichaViajeModal from './FichaViajeModal.jsx';
 import { tienePermiso } from '../../shared/permisos.js';
@@ -186,12 +186,13 @@ export function CeldaMovil({ viaje, moviles = [], editable, puedeAsignar = true,
   }
 
   if (!editable || !puedeAsignar || viaje.cancelado) {
+    const choferLimpio = limpiarMovilDeNombreChofer(viaje.chofer);
     return (
       <td>
         {viaje.movil ? (
           <div>
             <b>{viaje.movil}</b>
-            {viaje.chofer && <div className="subtexto-op">{viaje.chofer}</div>}
+            {choferLimpio && <div className="subtexto-op">{choferLimpio}</div>}
           </div>
         ) : viaje.chofer ? (
           <div>
@@ -217,43 +218,44 @@ export function CeldaMovil({ viaje, moviles = [], editable, puedeAsignar = true,
   }
 
   const tieneAsignacion = Boolean(idActual || viaje.chofer_id);
+  const choferTooltip = limpiarMovilDeNombreChofer(viaje.chofer);
 
   return (
     <td className="col-chofer-celda" onClick={(e) => e.stopPropagation()}>
-      <div className="celda-movil-stack">
-        <div className="chofer-celda-acciones">
-          <select
-            className={idActual ? 'select-chofer-tabla asignado' : 'select-chofer-tabla sin-asignar'}
-            value={idActual ?? ''}
-            disabled={guardando}
-            onChange={(e) => cambiarMovil(e.target.value)}
-            title="Asignar o cambiar móvil en cualquier momento (reinicia el estado de Asignar)"
-          >
-            <option value="">Sin asignar</option>
-            {opciones.map((m) => (
+      <div className="chofer-celda-acciones">
+        <select
+          className={idActual ? 'select-chofer-tabla asignado' : 'select-chofer-tabla sin-asignar'}
+          value={idActual ?? ''}
+          disabled={guardando}
+          onChange={(e) => cambiarMovil(e.target.value)}
+          title={
+            choferTooltip
+              ? `Chofer: ${choferTooltip} · Cambiar móvil reinicia el estado de Asignar`
+              : 'Asignar o cambiar móvil en cualquier momento (reinicia el estado de Asignar)'
+          }
+        >
+          <option value="">Sin asignar</option>
+          {opciones.map((m) => {
+            const choferOpc = limpiarMovilDeNombreChofer(m.chofer);
+            return (
               <option key={m.id} value={m.id}>
-                {m.nombre}{m.chofer ? ` · ${m.chofer}` : ''}
+                {m.nombre}{choferOpc ? ` · ${choferOpc}` : ''}
               </option>
-            ))}
-          </select>
-          {!tieneAsignacion && onAtender && (
-            <button
-              type="button"
-              className="btn chico alerta"
-              onClick={(e) => {
-                e.stopPropagation();
-                onAtender(viaje);
-              }}
-              title="Abrir en panel de despacho (F2)"
-            >
-              <kbd>F2</kbd>
-            </button>
-          )}
-        </div>
-        {viaje.chofer && (
-          <div className="subtexto-op subtexto-chofer-movil" title={`Chofer asignado en ese momento: ${viaje.chofer}`}>
-            👤 {viaje.chofer}
-          </div>
+            );
+          })}
+        </select>
+        {!tieneAsignacion && onAtender && (
+          <button
+            type="button"
+            className="btn chico alerta"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAtender(viaje);
+            }}
+            title="Abrir en panel de despacho (F2)"
+          >
+            <kbd>F2</kbd>
+          </button>
         )}
       </div>
     </td>

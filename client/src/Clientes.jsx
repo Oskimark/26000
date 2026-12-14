@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api, leerSesion } from './api.js';
-import { hora, formatearNumeroViaje } from './formato.js';
+import { hora, formatearNumeroViaje, limpiarMovilDeNombreChofer } from './formato.js';
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
 import FichaViajeModal from './FichaViajeModal.jsx';
 import { tienePermiso } from '../../shared/permisos.js';
@@ -820,7 +820,7 @@ export default function Clientes({ socket }) {
                     {v.movil ? (
                       <div>
                         <b>{v.movil}</b>
-                        {v.chofer && <div className="subtexto-op">{v.chofer}</div>}
+                        {v.chofer && <div className="subtexto-op">{limpiarMovilDeNombreChofer(v.chofer)}</div>}
                       </div>
                     ) : v.chofer ? (
                       <b>{v.chofer}</b>
