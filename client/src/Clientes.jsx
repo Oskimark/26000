@@ -52,6 +52,7 @@ export default function Clientes({ socket }) {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [viajeFichaId, setViajeFichaId] = useState(null);
+  const [hayNovedades, setHayNovedades] = useState(false);
 
   useEffect(() => {
     api('/moviles')
@@ -84,6 +85,7 @@ export default function Clientes({ socket }) {
 
       const res = await api(`/clientes?${params.toString()}`);
       setDatos(res);
+      setHayNovedades(false);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -114,13 +116,14 @@ export default function Clientes({ socket }) {
     return () => clearTimeout(t);
   }, [cargarDatos]);
 
-  // Actualizar en tiempo real cuando entran viajes nuevos
+  // En lugar de relanzar 9 consultas analíticas por cada evento de Recepción,
+  // marcamos que hay novedades para que el usuario actualice cuando lo necesite.
   useEffect(() => {
     if (!socket) return undefined;
-    const alActualizar = () => cargarDatos();
-    socket.on('viajes', alActualizar);
-    return () => socket.off('viajes', alActualizar);
-  }, [socket, cargarDatos]);
+    const alLlegarNovedad = () => setHayNovedades(true);
+    socket.on('viajes', alLlegarNovedad);
+    return () => socket.off('viajes', alLlegarNovedad);
+  }, [socket]);
 
   function limpiarFiltros() {
     setTelefono('');
@@ -233,6 +236,17 @@ export default function Clientes({ socket }) {
             </p>
           </div>
           <div className="acciones-rapidas">
+            {hayNovedades && (
+              <button
+                type="button"
+                className="btn primario"
+                onClick={cargarDatos}
+                disabled={cargando}
+                title="Ingresaron nuevos viajes desde la última consulta"
+              >
+                🔄 Hay nuevos viajes · Actualizar
+              </button>
+            )}
             {hayFiltros && (
               <button className="btn" onClick={limpiarFiltros}>
                 ✖ Limpiar filtros

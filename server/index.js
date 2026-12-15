@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
-import { migrar } from './db.js';
+import { migrar, pool } from './db.js';
 import { verificarToken, obtenerOperadorVigente } from './auth.js';
 import { crearApi } from './api.js';
 import { ejecutarProgramadosVencidos } from './viajes.js';
@@ -57,31 +57,66 @@ app.use('/api', crearApi({ notificar }));
 
 // Frontend compilado (client/dist)
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'dist');
+const indexPath = path.join(dist, 'index.html');
+const tieneIndexCompilado = fs.existsSync(indexPath);
 app.use(express.static(dist));
 app.use((req, res, next) => {
-  if (req.method === 'GET' && !req.path.startsWith('/api') && !req.path.startsWith('/socket.io')) {
-    const indexPath = path.join(dist, 'index.html');
-    if (fs.existsSync(indexPath)) {
-      return res.sendFile(indexPath);
-    }
+  if (tieneIndexCompilado && req.method === 'GET' && !req.path.startsWith('/api') && !req.path.startsWith('/socket.io')) {
+    return res.sendFile(indexPath);
   }
   next();
 });
 
-// Tareas periódicas: ejecutar viajes programados vencidos
+// Tarea periódica sin solapamiento para viajes repetitivos activos
+let tickTimer = null;
+let tickEnCurso = false;
+let apagando = false;
+
 async function tick() {
+  if (tickEnCurso || apagando) return;
+  tickEnCurso = true;
   try {
     const ejecutados = await ejecutarProgramadosVencidos();
     if (ejecutados.length) notificar('viajes', { ejecutados });
   } catch (err) {
     console.error('Error en tarea periódica:', err.message);
+  } finally {
+    tickEnCurso = false;
+    if (!apagando) {
+      tickTimer = setTimeout(tick, config.intervaloProgramadosMs);
+      tickTimer.unref?.();
+    }
   }
 }
 
 await migrar();
 await tick();
-setInterval(tick, config.intervaloProgramadosMs);
 
 server.listen(config.port, '0.0.0.0', () => {
   console.log(`Servidor escuchando en http://0.0.0.0:${config.port} (TZ=${process.env.TZ})`);
 });
+
+async function apagarServidor(senal) {
+  if (apagando) return;
+  apagando = true;
+  console.log(`Recibida señal ${senal}, cerrando servidor limpiamente…`);
+  if (tickTimer) {
+    clearTimeout(tickTimer);
+    tickTimer = null;
+  }
+  const forzarSalida = setTimeout(() => process.exit(1), 8_000);
+  forzarSalida.unref?.();
+  try {
+    io.close();
+    await new Promise((resolve) => server.close(resolve));
+    await pool.end();
+    clearTimeout(forzarSalida);
+    process.exit(0);
+  } catch (err) {
+    console.error('Error al cerrar el servidor:', err.message);
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', () => apagarServidor('SIGTERM'));
+process.on('SIGINT', () => apagarServidor('SIGINT'));

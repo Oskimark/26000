@@ -22,6 +22,8 @@ export default function ChoferesTurno({ turnos, socket }) {
   const [esError, setEsError] = useState(false);
 
   const turno = turnoSeleccionado === 'actual' ? turnos.actual : turnos.siguiente;
+  const turnoFecha = turno?.fecha || null;
+  const turnoTipo = turno?.tipo || null;
   const op = leerSesion()?.operador;
   const puedeAsignar = tienePermiso(op, 'choferes_asignar') || tienePermiso(op, 'admin_moviles');
 
@@ -34,13 +36,13 @@ export default function ChoferesTurno({ turnos, socket }) {
   }, []);
 
   const cargarDatos = useCallback(async () => {
-    if (!turno) return;
+    if (!turnoFecha || !turnoTipo) return;
     setCargando(true);
     try {
       const [listaMoviles, listaChoferes, hist] = await Promise.all([
-        api(`/moviles?fecha=${encodeURIComponent(turno.fecha)}&tipo=${encodeURIComponent(turno.tipo)}`),
+        api(`/moviles?fecha=${encodeURIComponent(turnoFecha)}&tipo=${encodeURIComponent(turnoTipo)}`),
         api('/choferes'),
-        api(`/moviles/historial?fecha=${encodeURIComponent(turno.fecha)}&tipoTurno=${encodeURIComponent(turno.tipo)}&limite=100`).catch(() => []),
+        api(`/moviles/historial?fecha=${encodeURIComponent(turnoFecha)}&tipoTurno=${encodeURIComponent(turnoTipo)}&limite=100`).catch(() => []),
       ]);
       setMoviles(ordenarMoviles((listaMoviles || []).filter((m) => m.activo)));
       setChoferes((listaChoferes || []).filter((c) => c.activo));
@@ -50,7 +52,7 @@ export default function ChoferesTurno({ turnos, socket }) {
     } finally {
       setCargando(false);
     }
-  }, [turno, mostrarMsg]);
+  }, [turnoFecha, turnoTipo, mostrarMsg]);
 
   useEffect(() => {
     cargarDatos();

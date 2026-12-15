@@ -116,8 +116,15 @@ ALTER TABLE viajes ADD COLUMN IF NOT EXISTS viaje_origen_id INTEGER REFERENCES v
 
 CREATE INDEX IF NOT EXISTS idx_viajes_turno ON viajes (fecha_turno, tipo_turno);
 CREATE INDEX IF NOT EXISTS idx_viajes_movil ON viajes (movil_id);
+CREATE INDEX IF NOT EXISTS idx_viajes_chofer ON viajes (chofer_id) WHERE chofer_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_viajes_telefono ON viajes (telefono);
+CREATE INDEX IF NOT EXISTS idx_viajes_telefono_id ON viajes (telefono, id DESC) WHERE telefono <> '';
+CREATE INDEX IF NOT EXISTS idx_viajes_hora_toma ON viajes (hora_toma DESC);
 CREATE INDEX IF NOT EXISTS idx_viajes_pendientes ON viajes (hora_programada) WHERE numero IS NULL;
+CREATE INDEX IF NOT EXISTS idx_viajes_prog_sin_avisar ON viajes (hora_programada) WHERE programado AND NOT cancelado AND hora_avisado IS NULL;
+CREATE INDEX IF NOT EXISTS idx_viajes_prog_hora ON viajes (hora_programada DESC) WHERE programado;
+CREATE INDEX IF NOT EXISTS idx_viajes_repetir_activo ON viajes (id) WHERE repetir_activo = TRUE AND NOT cancelado;
+CREATE INDEX IF NOT EXISTS idx_viajes_origen ON viajes (viaje_origen_id) WHERE viaje_origen_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_viajes_numero ON viajes (fecha_turno, tipo_turno, numero);
 
 CREATE TABLE IF NOT EXISTS viaje_historial (

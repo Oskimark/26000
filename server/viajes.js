@@ -1228,27 +1228,55 @@ export async function crearViaje(
  * Genera instancias programadas para los viajes que tienen activada la repetición programática.
  */
 export async function generarViajesRepetidos(ahora = new Date()) {
-  return transaccion(async (client) => {
-    const { rows: plantillas } = await client.query(
-      `SELECT * FROM viajes WHERE repetir_activo = TRUE AND NOT cancelado`,
+  // 1. Lectura liviana apoyada en idx_viajes_repetir_activo sin abrir transacción innecesaria
+  const { rows: plantillas } = await query(
+    `SELECT id, telefono, nombre_cliente, direccion_id, operador_id,
+            repetir_modo, repetir_dias, repetir_hora
+     FROM viajes
+     WHERE repetir_activo = TRUE AND NOT cancelado`,
+  );
+  if (plantillas.length === 0) return [];
+
+  // 2. Determinar qué plantillas corresponden a la próxima ocurrencia
+  const candidatas = [];
+  for (const p of plantillas) {
+    const hm = parsearHora(p.repetir_hora);
+    if (!hm) continue;
+    const prox = proximaOcurrencia(hm, ahora);
+    const diaSemana = prox.getDay(); // 0=Dom .. 6=Sáb
+    const diasPermitidos =
+      p.repetir_modo === 'diario'
+        ? [0, 1, 2, 3, 4, 5, 6]
+        : String(p.repetir_dias || '')
+            .split(',')
+            .map((x) => Number(x.trim()))
+            .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+
+    if (!diasPermitidos.includes(diaSemana)) continue;
+    candidatas.push({ plantilla: p, prox });
+  }
+  if (candidatas.length === 0) return [];
+
+  // 3. Pre-verificar en lectura si falta generar alguna ocurrencia (evita BEGIN/COMMIT ociosos)
+  const pendientes = [];
+  for (const c of candidatas) {
+    const ventanaIni = new Date(c.prox.getTime() - 30 * 60_000);
+    const ventanaFin = new Date(c.prox.getTime() + 30 * 60_000);
+    const { rows: existentes } = await query(
+      `SELECT id FROM viajes
+       WHERE (id = $1 OR viaje_origen_id = $1)
+         AND hora_programada BETWEEN $2 AND $3
+       LIMIT 1`,
+      [c.plantilla.id, ventanaIni, ventanaFin],
     );
+    if (existentes.length === 0) pendientes.push(c);
+  }
+  if (pendientes.length === 0) return [];
+
+  // 4. Solo abrir transacción cuando efectivamente hay viajes repetitivos nuevos por crear
+  return transaccion(async (client) => {
     const creados = [];
-    for (const p of plantillas) {
-      const hm = parsearHora(p.repetir_hora);
-      if (!hm) continue;
-      const prox = proximaOcurrencia(hm, ahora);
-      const diaSemana = prox.getDay(); // 0=Dom .. 6=Sáb
-      const diasPermitidos =
-        p.repetir_modo === 'diario'
-          ? [0, 1, 2, 3, 4, 5, 6]
-          : String(p.repetir_dias || '')
-              .split(',')
-              .map((x) => Number(x.trim()))
-              .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
-
-      if (!diasPermitidos.includes(diaSemana)) continue;
-
-      // Verificar si ya existe el viaje para esta ocurrencia (o si el propio viaje origen ya apunta a esa hora)
+    for (const { plantilla: p, prox } of pendientes) {
       const ventanaIni = new Date(prox.getTime() - 30 * 60_000);
       const ventanaFin = new Date(prox.getTime() + 30 * 60_000);
       const { rows: existentes } = await client.query(

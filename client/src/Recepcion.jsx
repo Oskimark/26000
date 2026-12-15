@@ -39,16 +39,33 @@ export default function Recepcion({ turnos, socket, activa }) {
   const puedeAbrirFicha = tienePermiso(sesionOperador, 'recepcion_ficha');
   const puedeCancelar = tienePermiso(sesionOperador, 'recepcion_cancelar');
 
-  const tActual = turnos?.actual;
+  const tActualFecha = turnos?.actual?.fecha || null;
+  const tActualTipo = turnos?.actual?.tipo || null;
 
-  const cargarDatos = useCallback(async () => {
-    if (!tActual) return;
+  const activaRef = useRef(activa);
+  activaRef.current = activa;
+  const pendienteViajesRef = useRef(false);
+  const pendienteMovilesRef = useRef(false);
+  const timerViajesRef = useRef(null);
+  const timerMovilesRef = useRef(null);
+  const ultimoFetchViajesRef = useRef(0);
+
+  const cargarMoviles = useCallback(async () => {
+    if (!tActualFecha || !tActualTipo) return;
     try {
-      const [listaMoviles, datosViajes] = await Promise.all([
-        api(`/turnos/${tActual.fecha}/${tActual.tipo}/moviles`),
-        api(`/turnos/${tActual.fecha}/${tActual.tipo}/viajes`),
-      ]);
+      const listaMoviles = await api(`/turnos/${tActualFecha}/${tActualTipo}/moviles`);
       setMoviles(ordenarMoviles(listaMoviles || []));
+      pendienteMovilesRef.current = false;
+    } catch (err) {
+      console.error('Error al cargar móviles del turno:', err);
+    }
+  }, [tActualFecha, tActualTipo]);
+
+  const cargarViajes = useCallback(async () => {
+    if (!tActualFecha || !tActualTipo) return;
+    try {
+      ultimoFetchViajesRef.current = Date.now();
+      const datosViajes = await api(`/turnos/${tActualFecha}/${tActualTipo}/viajes`);
       setViajes(datosViajes.viajes || []);
       if (datosViajes.configuracion?.minutosAvisoProgramado != null) {
         setMinutosAviso(datosViajes.configuracion.minutosAvisoProgramado);
@@ -59,37 +76,76 @@ export default function Recepcion({ turnos, socket, activa }) {
       if (datosViajes.configuracion?.animacionTaxiNuevoViaje != null) {
         setAnimacionTaxi(datosViajes.configuracion.animacionTaxiNuevoViaje);
       }
+      pendienteViajesRef.current = false;
     } catch (err) {
-      console.error('Error al cargar datos del turno:', err);
+      console.error('Error al cargar viajes del turno:', err);
     }
-  }, [tActual]);
+  }, [tActualFecha, tActualTipo]);
+
+  const cargarDatos = useCallback(async () => {
+    if (!tActualFecha || !tActualTipo) return;
+    await Promise.all([cargarMoviles(), cargarViajes()]);
+  }, [tActualFecha, tActualTipo, cargarMoviles, cargarViajes]);
 
   useEffect(() => {
+    setPospuestos(new Set());
     cargarDatos();
   }, [cargarDatos]);
 
+  // Al volver a la pestaña Recepción, refrescar una única vez si hubo cambios en segundo plano
+  useEffect(() => {
+    if (!activa) return;
+    if (pendienteViajesRef.current) cargarViajes();
+    if (pendienteMovilesRef.current) cargarMoviles();
+  }, [activa, cargarViajes, cargarMoviles]);
+
   useEffect(() => {
     if (!socket) return undefined;
-    const alRecibirViajes = () => cargarDatos();
-    const alRecibirFlota = () => cargarDatos();
+
+    const programarViajes = () => {
+      if (!activaRef.current) {
+        pendienteViajesRef.current = true;
+        return;
+      }
+      if (Date.now() - ultimoFetchViajesRef.current < 250) return;
+      if (timerViajesRef.current) clearTimeout(timerViajesRef.current);
+      timerViajesRef.current = setTimeout(() => {
+        timerViajesRef.current = null;
+        cargarViajes();
+      }, 180);
+    };
+
+    const programarMoviles = () => {
+      if (!activaRef.current) {
+        pendienteMovilesRef.current = true;
+        return;
+      }
+      if (timerMovilesRef.current) clearTimeout(timerMovilesRef.current);
+      timerMovilesRef.current = setTimeout(() => {
+        timerMovilesRef.current = null;
+        cargarMoviles();
+      }, 180);
+    };
+
     const alRecibirConfig = (cfg) => {
       if (cfg?.minutosAvisoProgramado != null) setMinutosAviso(cfg.minutosAvisoProgramado);
       if (cfg?.mostrarNombreRecepcion != null) setMostrarNombre(cfg.mostrarNombreRecepcion);
       if (cfg?.animacionTaxiNuevoViaje != null) setAnimacionTaxi(cfg.animacionTaxiNuevoViaje);
-      cargarDatos();
     };
 
-    socket.on('viajes', alRecibirViajes);
-    socket.on('moviles', alRecibirFlota);
-    socket.on('choferes', alRecibirFlota);
+    socket.on('viajes', programarViajes);
+    socket.on('moviles', programarMoviles);
+    socket.on('choferes', programarMoviles);
     socket.on('configuracion', alRecibirConfig);
     return () => {
-      socket.off('viajes', alRecibirViajes);
-      socket.off('moviles', alRecibirFlota);
-      socket.off('choferes', alRecibirFlota);
+      if (timerViajesRef.current) clearTimeout(timerViajesRef.current);
+      if (timerMovilesRef.current) clearTimeout(timerMovilesRef.current);
+      socket.off('viajes', programarViajes);
+      socket.off('moviles', programarMoviles);
+      socket.off('choferes', programarMoviles);
       socket.off('configuracion', alRecibirConfig);
     };
-  }, [socket, cargarDatos]);
+  }, [socket, cargarViajes, cargarMoviles]);
 
   // Todos los viajes sin móvil (ni chofer legacy) y no cancelados
   const todosSinAsignar = useMemo(() => {
@@ -193,13 +249,13 @@ export default function Recepcion({ turnos, socket, activa }) {
 
   const handleNuevoViajeGuardado = useCallback(async (viaje) => {
     if (!animacionTaxi) {
-      cargarDatos();
+      cargarViajes();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
     setAnimandoFase('arriba');
-    await cargarDatos();
+    await cargarViajes();
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     setTimeout(() => {
@@ -211,7 +267,7 @@ export default function Recepcion({ turnos, socket, activa }) {
         setNuevoViajeId(null);
       }, 950);
     }, 750);
-  }, [animacionTaxi, cargarDatos]);
+  }, [animacionTaxi, cargarViajes]);
 
   return (
     <div className="recepcion-contenedor">
@@ -317,7 +373,7 @@ export default function Recepcion({ turnos, socket, activa }) {
             nuevoViajeId={nuevoViajeId}
             animandoFase={animandoFase}
             onAtender={handleAtenderManual}
-            onActualizado={cargarDatos}
+            onActualizado={cargarViajes}
           />
         </div>
       </section>

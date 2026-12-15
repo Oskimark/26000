@@ -26,6 +26,6 @@ export const config = {
   jwtExpira: process.env.JWT_EXPIRA || '14h',
   adminUsuario: process.env.ADMIN_USUARIO || 'admin',
   adminPassword: process.env.ADMIN_PASSWORD || 'admin',
-  // Intervalo con que se revisan los viajes programados cuya hora llegó
-  intervaloProgramadosMs: Number(process.env.INTERVALO_PROGRAMADOS_MS) || 10_000,
+  // Intervalo con que se verifican viajes con repetición automática (por defecto 5 minutos)
+  intervaloProgramadosMs: Math.max(30_000, Number(process.env.INTERVALO_PROGRAMADOS_MS) || 300_000),
 };

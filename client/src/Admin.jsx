@@ -377,6 +377,8 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
   const turnoMovilesObj = turnoMovilesSel === 'siguiente' && turnos?.siguiente
     ? turnos.siguiente
     : turnos?.actual || null;
+  const turnoMovilesFecha = turnoMovilesObj?.fecha || null;
+  const turnoMovilesTipo = turnoMovilesObj?.tipo || null;
 
   const cargarChoferes = useCallback(async () => {
     try {
@@ -389,15 +391,15 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
 
   const cargarMoviles = useCallback(async () => {
     try {
-      const params = turnoMovilesObj
-        ? `?fecha=${encodeURIComponent(turnoMovilesObj.fecha)}&tipo=${encodeURIComponent(turnoMovilesObj.tipo)}`
+      const params = turnoMovilesFecha && turnoMovilesTipo
+        ? `?fecha=${encodeURIComponent(turnoMovilesFecha)}&tipo=${encodeURIComponent(turnoMovilesTipo)}`
         : '';
       const data = await api(`/moviles${params}`);
       setMoviles(ordenarMoviles(data || []));
     } catch (err) {
       setError(err.message);
     }
-  }, [turnoMovilesObj]);
+  }, [turnoMovilesFecha, turnoMovilesTipo]);
 
   const cargarHistorialMoviles = useCallback(async (movilIdFiltro = filtroHistorialMovilId) => {
     setCargandoHistorialMoviles(true);

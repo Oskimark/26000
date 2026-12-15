@@ -13,6 +13,14 @@ export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
   ssl: esLocal || usaRedPrivada ? false : { rejectUnauthorized: false },
   max: 10,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 5_000,
+  statement_timeout: 15_000,
+});
+
+// Evita caídas del proceso 24/7 si PostgreSQL reinicia o cierra una conexión ociosa del pool.
+pool.on('error', (err) => {
+  console.error('Error inesperado en conexión inactiva de PostgreSQL:', err.message);
 });
 
 export const query = (text, params) => pool.query(text, params);

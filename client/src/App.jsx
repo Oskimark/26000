@@ -51,7 +51,24 @@ export default function App() {
   }, []);
 
   const cargarTurnos = useCallback(() => {
-    api('/turnos/actual').then(setTurnos).catch(() => {});
+    api('/turnos/actual')
+      .then((nuevo) => {
+        setTurnos((prev) => {
+          if (
+            prev &&
+            prev.actual?.fecha === nuevo?.actual?.fecha &&
+            prev.actual?.tipo === nuevo?.actual?.tipo &&
+            prev.siguiente?.fecha === nuevo?.siguiente?.fecha &&
+            prev.siguiente?.tipo === nuevo?.siguiente?.tipo &&
+            prev.anterior?.fecha === nuevo?.anterior?.fecha &&
+            prev.anterior?.tipo === nuevo?.anterior?.tipo
+          ) {
+            return prev;
+          }
+          return nuevo;
+        });
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
