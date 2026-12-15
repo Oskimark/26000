@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api } from './api.js';
 import { limpiarMovilDeNombreChofer } from './formato.js';
+import { ordenarMoviles, compararMoviles } from '../../shared/movilesOrden.js';
 
 const normalizar = (s) =>
   String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
@@ -160,7 +161,7 @@ export const CampoMovil = forwardRef(function CampoMovil(
   { moviles, choferes, movilId, choferId, onCambio, onListo, deshabilitado, incluirSinAsignar = true },
   ref,
 ) {
-  const items = moviles ?? choferes ?? [];
+  const items = ordenarMoviles(moviles ?? choferes ?? []);
   const valorId = movilId !== undefined ? movilId : choferId;
   const inputRef = useRef(null);
   const opciones = incluirSinAsignar ? [OPCION_SIN_ASIGNAR, ...items] : items;
@@ -186,7 +187,11 @@ export const CampoMovil = forwardRef(function CampoMovil(
             const chMatch = c.chofer ? normalizar(c.chofer).includes(filtro) : false;
             return nomMatch || chMatch;
           })
-          .sort((a, b) => normalizar(b.nombre).startsWith(filtro) - normalizar(a.nombre).startsWith(filtro))
+          .sort((a, b) => {
+            if (a.id === null && b.id !== null) return -1;
+            if (b.id === null && a.id !== null) return 1;
+            return compararMoviles(a, b);
+          })
       : opciones;
 
   useEffect(() => {

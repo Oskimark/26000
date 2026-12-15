@@ -11,7 +11,7 @@ import {
 } from './auth.js';
 import { normalizarPermisos, tienePermiso } from '../shared/permisos.js';
 import {
-  ErrorNegocio, crearViaje, listarTurno, listarViajesRecepcion, listarProgramadosFuturos, asignarChofer, asignarMovil,
+  ErrorNegocio, crearViaje, listarTurno, listarHistorialRango, listarViajesRecepcion, listarProgramadosFuturos, asignarChofer, asignarMovil,
   registrarFin, registrarAvisado, cambiarCancelacion, sugerirDirecciones, obtenerViaje,
   obtenerFichaViaje, editarFichaViaje, obtenerNombrePorTelefono,
   buscarViajesClientes, obtenerConfiguracion, actualizarConfiguracion, ejecutarProgramadosVencidos,
@@ -235,6 +235,18 @@ export function crearApi({ notificar }) {
       anteriores: [],
       configuracion: cfg,
     });
+  }));
+
+  api.get('/historial/viajes', requierePermiso('historial'), a(async (req, res) => {
+    const { desde, hasta, fecha, tipoTurno, tipo, q, limite } = req.query;
+    const resultado = await listarHistorialRango({
+      desde: desde || fecha,
+      hasta: hasta || fecha,
+      tipoTurno: tipoTurno ?? tipo ?? '',
+      q: q || '',
+      limite,
+    });
+    res.json(resultado);
   }));
 
   // ---------- Viajes ----------

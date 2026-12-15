@@ -3,6 +3,7 @@ import { api, leerSesion } from './api.js';
 import { hora, formatearNumeroViaje, limpiarMovilDeNombreChofer } from './formato.js';
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
 import { tienePermiso } from '../../shared/permisos.js';
+import { ordenarMoviles } from '../../shared/movilesOrden.js';
 
 const DIAS_SEMANA = [
   { id: 1, corto: 'Lun', largo: 'Lunes' },
@@ -42,7 +43,7 @@ export default function FichaViajeModal({
 
   const [viaje, setViaje] = useState(null);
   const [historial, setHistorial] = useState([]);
-  const [todosMoviles, setTodosMoviles] = useState(moviles);
+  const [todosMoviles, setTodosMoviles] = useState(() => ordenarMoviles(moviles));
   const [todosChoferes, setTodosChoferes] = useState(choferes);
 
   // Campos editables de la ficha
@@ -73,7 +74,7 @@ export default function FichaViajeModal({
       const v = datosFicha.viaje;
       setViaje(v);
       setHistorial(datosFicha.historial || []);
-      setTodosMoviles((listaMoviles || []).filter((m) => m.activo || m.id === v.movil_id));
+      setTodosMoviles(ordenarMoviles((listaMoviles || []).filter((m) => m.activo || m.id === v.movil_id)));
       setTodosChoferes((listaChoferes || []).filter((c) => c.activo || c.id === v.chofer_id));
 
       setDireccion(v.direccion || '');

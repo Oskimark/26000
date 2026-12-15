@@ -13,6 +13,8 @@ import {
   proximoTurnoSegunReloj,
 } from '../shared/turnos.js';
 import { ordenarViajesVisuales } from '../shared/viajesOrden.js';
+import { ordenarMoviles, compararMoviles } from '../shared/movilesOrden.js';
+import { filtrarViajesHistorial } from '../shared/historialOrden.js';
 
 export class ErrorNegocio extends Error {
   constructor(mensaje, status = 400) {
@@ -614,6 +616,55 @@ export async function listarTurno({ fecha, tipo }) {
 }
 
 /**
+ * Consulta viajes del historial para una fecha exacta o un rango de fechas (desde..hasta),
+ * permitiendo buscar sin conocer el turno (tipoTurno vacío = ambos turnos A y B) y con filtro de texto opcional.
+ */
+export async function listarHistorialRango({ desde, hasta, tipoTurno, q, limite = 2000 } = {}) {
+  const regexFecha = /^\d{4}-\d{2}-\d{2}$/;
+  let fDesde = regexFecha.test(String(desde || '')) ? String(desde) : null;
+  let fHasta = regexFecha.test(String(hasta || '')) ? String(hasta) : null;
+  if (!fDesde && fHasta) fDesde = fHasta;
+  if (!fHasta && fDesde) fHasta = fDesde;
+  if (!fDesde || !fHasta) {
+    throw new ErrorNegocio('Indicá una fecha o rango de fechas válido');
+  }
+  if (fDesde > fHasta) {
+    [fDesde, fHasta] = [fHasta, fDesde];
+  }
+
+  const conds = ['v.fecha_turno >= $1::date', 'v.fecha_turno <= $2::date'];
+  const params = [fDesde, fHasta];
+
+  if (tipoTurno === 'A' || tipoTurno === 'B') {
+    params.push(tipoTurno);
+    conds.push(`v.tipo_turno = $${params.length}`);
+  }
+
+  const queryTexto = String(q || '').trim();
+  const maxRetorno = Math.min(Math.max(Number(limite) || 2000, 1), 5000);
+  const maxSQL = queryTexto ? 10000 : maxRetorno;
+  params.push(maxSQL);
+
+  const { rows } = await query(
+    `${SELECT_VIAJE}
+     WHERE ${conds.join(' AND ')}
+     ORDER BY v.fecha_turno DESC, v.tipo_turno DESC, v.numero IS NULL, v.numero DESC, v.hora_toma DESC, v.id DESC
+     LIMIT $${params.length}`,
+    params,
+  );
+
+  const filtrados = queryTexto ? filtrarViajesHistorial(rows, queryTexto) : rows;
+  return {
+    desde: fDesde,
+    hasta: fHasta,
+    tipoTurno: tipoTurno === 'A' || tipoTurno === 'B' ? tipoTurno : '',
+    total: filtrados.length,
+    truncado: !queryTexto && rows.length >= maxSQL,
+    viajes: filtrados.slice(0, maxRetorno),
+  };
+}
+
+/**
  * Para la vista activa de Recepción: mantiene visibles de forma continua los viajes
  * correspondientes a las últimas 12 horas.
  * Orden prioritario:
@@ -744,10 +795,10 @@ export async function listarMoviles({ fecha, tipo } = {}, db = { query }) {
      LEFT JOIN turno_moviles tm
        ON tm.movil_id = m.id AND tm.fecha_turno = $1 AND tm.tipo_turno = $2
      LEFT JOIN choferes c ON c.id = tm.chofer_id
-     ORDER BY m.activo DESC, m.nombre ASC`,
+     ORDER BY m.id ASC`,
     [turno.fecha, turno.tipo],
   );
-  return rows;
+  return ordenarMoviles(rows);
 }
 
 export async function crearMovil({ nombre }, operadorId) {
@@ -822,10 +873,10 @@ export async function listarMovilesTurno({ fecha, tipo }, db = { query }) {
      JOIN moviles m ON m.id = tm.movil_id
      LEFT JOIN choferes c ON c.id = tm.chofer_id
      WHERE tm.fecha_turno = $1 AND tm.tipo_turno = $2 AND tm.activo = TRUE AND m.activo = TRUE
-     ORDER BY m.nombre ASC`,
+     ORDER BY m.id ASC`,
     [fecha, tipo],
   );
-  return rows;
+  return ordenarMoviles(rows);
 }
 
 /**
@@ -2283,7 +2334,9 @@ export async function buscarViajesClientes(filtros = {}) {
       topClientes: resTopClientes.rows,
       topDestinos: resTopDestinos.rows,
       topChoferes: resTopChoferes.rows,
-      topMoviles: resTopMoviles.rows,
+      topMoviles: [...resTopMoviles.rows].sort(
+        (a, b) => (b.realizados - a.realizados) || compararMoviles(a, b),
+      ),
     },
   };
 }
@@ -2706,10 +2759,12 @@ export async function obtenerEstadisticas({
       ...r,
       porcentaje: totalViajes > 0 ? Number(((r.cantidad / totalViajes) * 100).toFixed(1)) : 0,
     })),
-    porMovil: resPorMovil.rows.map((r) => ({
-      ...r,
-      porcentaje: totalViajes > 0 ? Number(((r.cantidad / totalViajes) * 100).toFixed(1)) : 0,
-    })),
+    porMovil: [...resPorMovil.rows]
+      .sort((a, b) => (b.cantidad - a.cantidad) || compararMoviles(a, b))
+      .map((r) => ({
+        ...r,
+        porcentaje: totalViajes > 0 ? Number(((r.cantidad / totalViajes) * 100).toFixed(1)) : 0,
+      })),
     destinosMapa,
   };
 }

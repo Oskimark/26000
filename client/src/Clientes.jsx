@@ -4,6 +4,7 @@ import { hora, formatearNumeroViaje, limpiarMovilDeNombreChofer } from './format
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
 import FichaViajeModal from './FichaViajeModal.jsx';
 import { tienePermiso } from '../../shared/permisos.js';
+import { ordenarMoviles } from '../../shared/movilesOrden.js';
 
 const MESES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -54,7 +55,7 @@ export default function Clientes({ socket }) {
 
   useEffect(() => {
     api('/moviles')
-      .then(setMovilesLista)
+      .then((lista) => setMovilesLista(ordenarMoviles(lista || [])))
       .catch(() => {});
     api('/choferes')
       .then(setChoferesLista)

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from './api.js';
+import { ordenarMoviles } from '../../shared/movilesOrden.js';
 import MapaCalorSanJose from './MapaCalorSanJose.jsx';
 
 const DIAS_SEMANA = [
@@ -47,7 +48,7 @@ export default function Estadisticas() {
   // Cargar listas de móviles y choferes para los selectores
   useEffect(() => {
     api('/moviles')
-      .then((lista) => setMoviles(lista || []))
+      .then((lista) => setMoviles(ordenarMoviles(lista || [])))
       .catch(() => {});
     api('/choferes')
       .then((lista) => setChoferes(lista || []))

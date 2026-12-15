@@ -4,6 +4,7 @@ import { hora, horaConDia, formatearNumeroViaje, limpiarMovilDeNombreChofer } fr
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
 import FichaViajeModal from './FichaViajeModal.jsx';
 import { tienePermiso } from '../../shared/permisos.js';
+import { ordenarMoviles } from '../../shared/movilesOrden.js';
 import {
   minutosHasta,
   ordenarViajesVisuales,
@@ -207,15 +208,17 @@ export function CeldaMovil({ viaje, moviles = [], editable, puedeAsignar = true,
   }
 
   // Asegurar que si el viaje tiene un móvil que no está en el listado del turno actual, igual figure en el select
-  const opciones = [...moviles];
+  // manteniendo siempre el orden de menor a mayor
+  const opcionesBase = [...moviles];
   const idActual = movilLocalId ?? viaje.movil_id;
-  if (idActual && !opciones.some((m) => m.id === idActual)) {
-    opciones.unshift({
+  if (idActual && !opcionesBase.some((m) => m.id === idActual)) {
+    opcionesBase.push({
       id: idActual,
       nombre: viaje.movil || `Móvil #${idActual}`,
       chofer: viaje.chofer || null,
     });
   }
+  const opciones = ordenarMoviles(opcionesBase);
 
   const tieneAsignacion = Boolean(idActual || viaje.chofer_id);
   const choferTooltip = limpiarMovilDeNombreChofer(viaje.chofer);

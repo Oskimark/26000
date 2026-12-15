@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api, leerSesion } from './api.js';
 import { tienePermiso } from '../../shared/permisos.js';
+import { ordenarMoviles } from '../../shared/movilesOrden.js';
 import { limpiarMovilDeNombreChofer } from './formato.js';
 
 function formatearHoraCorta(iso) {
@@ -41,7 +42,7 @@ export default function ChoferesTurno({ turnos, socket }) {
         api('/choferes'),
         api(`/moviles/historial?fecha=${encodeURIComponent(turno.fecha)}&tipoTurno=${encodeURIComponent(turno.tipo)}&limite=100`).catch(() => []),
       ]);
-      setMoviles((listaMoviles || []).filter((m) => m.activo));
+      setMoviles(ordenarMoviles((listaMoviles || []).filter((m) => m.activo)));
       setChoferes((listaChoferes || []).filter((c) => c.activo));
       setHistorialTurno(hist || []);
     } catch (err) {

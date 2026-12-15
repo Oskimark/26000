@@ -3,6 +3,7 @@ import Estadisticas from './Estadisticas.jsx';
 import { api, leerSesion } from './api.js';
 import { leerTema, guardarTema } from './tema.js';
 import { limpiarMovilDeNombreChofer } from './formato.js';
+import { ordenarMoviles } from '../../shared/movilesOrden.js';
 import {
   MODULOS_PERMISOS,
   PERMISOS_DISPONIBLES,
@@ -392,7 +393,7 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
         ? `?fecha=${encodeURIComponent(turnoMovilesObj.fecha)}&tipo=${encodeURIComponent(turnoMovilesObj.tipo)}`
         : '';
       const data = await api(`/moviles${params}`);
-      setMoviles(data);
+      setMoviles(ordenarMoviles(data || []));
     } catch (err) {
       setError(err.message);
     }

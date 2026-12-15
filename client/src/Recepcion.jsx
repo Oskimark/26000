@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, leerSesion } from './api.js';
 import { tienePermiso } from '../../shared/permisos.js';
 import { filtrarViajes } from '../../shared/viajesOrden.js';
+import { ordenarMoviles } from '../../shared/movilesOrden.js';
 import FormViaje from './FormViaje.jsx';
 import Despacho from './Despacho.jsx';
 import ListaViajes from './ListaViajes.jsx';
@@ -47,7 +48,7 @@ export default function Recepcion({ turnos, socket, activa }) {
         api(`/turnos/${tActual.fecha}/${tActual.tipo}/moviles`),
         api(`/turnos/${tActual.fecha}/${tActual.tipo}/viajes`),
       ]);
-      setMoviles(listaMoviles || []);
+      setMoviles(ordenarMoviles(listaMoviles || []));
       setViajes(datosViajes.viajes || []);
       if (datosViajes.configuracion?.minutosAvisoProgramado != null) {
         setMinutosAviso(datosViajes.configuracion.minutosAvisoProgramado);
