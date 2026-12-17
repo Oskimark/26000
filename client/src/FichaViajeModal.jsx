@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, leerSesion } from './api.js';
 import { hora, formatearNumeroViaje, limpiarMovilDeNombreChofer } from './formato.js';
 import TelefonoWhatsApp from './TelefonoWhatsApp.jsx';
@@ -21,10 +21,12 @@ function formatearFechaHoraCompleta(iso) {
   return `${d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`;
 }
 
+const LISTA_VACIA = [];
+
 export default function FichaViajeModal({
   viajeId,
-  moviles = [],
-  choferes = [],
+  moviles = LISTA_VACIA,
+  choferes = LISTA_VACIA,
   editable = true,
   onCerrar,
   onClose,
@@ -32,6 +34,12 @@ export default function FichaViajeModal({
   onGuardado,
 }) {
   const cerrar = onCerrar || onClose;
+  const cerrarRef = useRef(cerrar);
+  cerrarRef.current = cerrar;
+  const movilesFallbackRef = useRef(moviles);
+  movilesFallbackRef.current = moviles;
+  const choferesFallbackRef = useRef(choferes);
+  choferesFallbackRef.current = choferes;
   const notificarCambio = onActualizado || onGuardado;
   const puedeEditar = editable && tienePermiso(leerSesion()?.operador, 'editar_viajes');
   const puedeCancelar = editable && tienePermiso(leerSesion()?.operador, 'recepcion_cancelar');
@@ -68,8 +76,8 @@ export default function FichaViajeModal({
     try {
       const [datosFicha, listaMoviles, listaChoferes] = await Promise.all([
         api(`/viajes/${viajeId}/ficha`),
-        api('/moviles').catch(() => moviles),
-        api('/choferes').catch(() => choferes),
+        api('/moviles').catch(() => movilesFallbackRef.current),
+        api('/choferes').catch(() => choferesFallbackRef.current),
       ]);
       const v = datosFicha.viaje;
       setViaje(v);
@@ -100,7 +108,7 @@ export default function FichaViajeModal({
     } finally {
       setCargando(false);
     }
-  }, [viajeId, moviles, choferes]);
+  }, [viajeId]);
 
   useEffect(() => {
     cargarFicha();
@@ -108,11 +116,11 @@ export default function FichaViajeModal({
 
   useEffect(() => {
     function onKeyDown(e) {
-      if (e.key === 'Escape') cerrar?.();
+      if (e.key === 'Escape') cerrarRef.current?.();
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cerrar]);
+  }, []);
 
   function toggleCadaDia(marcado) {
     if (marcado) {

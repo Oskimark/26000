@@ -14,6 +14,7 @@ import {
 } from '../../shared/viajesOrden.js';
 
 const CLAVE_POSICION_PROGRAMADOS = 'recepcion_posicion_programados';
+const LISTA_VACIA = [];
 
 function CeldaAsignado({ viaje }) {
   const horaAsig = viaje.hora_asignacion || viaje.hora_fin;
@@ -274,8 +275,8 @@ export const CeldaChofer = CeldaMovil;
  */
 export default function ListaViajes({
   viajes,
-  moviles = [],
-  choferes = [],
+  moviles = LISTA_VACIA,
+  choferes = LISTA_VACIA,
   minutosAviso = 5,
   mostrarNombre = true,
   editable = true,
@@ -301,11 +302,17 @@ export default function ListaViajes({
   const [arrastrandoProgramados, setArrastrandoProgramados] = useState(false);
   const tbodyRef = useRef(null);
 
+  const tieneProgramadoPendiente = useMemo(
+    () => Array.isArray(viajes) && viajes.some((v) => esProgramadoPendiente(v)),
+    [viajes],
+  );
+
   useEffect(() => {
+    if (!tieneProgramadoPendiente) return undefined;
     // Ticker para actualizar minutos y reordenar automáticamente cuando un programado entra en período de aviso
     const t = setInterval(() => setAhoraMs(Date.now()), 5000);
     return () => clearInterval(t);
-  }, []);
+  }, [tieneProgramadoPendiente]);
 
   const viajesVisibles = useMemo(() => {
     let lista = viajes;
