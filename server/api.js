@@ -98,18 +98,9 @@ export function crearApi({ notificar }) {
 
   api.use(requiereAuth);
 
-  api.get('/yo', a(async (req, res) => {
-    const { rows } = await query('SELECT id, usuario, nombre, rol, activo, permisos FROM operadores WHERE id = $1', [req.operador.id]);
-    const op = rows[0];
-    if (!op || !op.activo) throw new ErrorNegocio('Operador inactivo o no encontrado', 401);
-    res.json({
-      id: op.id,
-      usuario: op.usuario,
-      nombre: op.nombre,
-      rol: op.rol,
-      permisos: normalizarPermisos(op.permisos, op.rol),
-    });
-  }));
+  api.get('/yo', (req, res) => {
+    res.json(req.operador);
+  });
 
   // ---------- Configuración ----------
   api.get('/configuracion', a(async (req, res) => {

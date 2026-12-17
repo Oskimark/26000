@@ -59,9 +59,12 @@ app.use('/api', crearApi({ notificar }));
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'dist');
 const indexPath = path.join(dist, 'index.html');
 const tieneIndexCompilado = fs.existsSync(indexPath);
-app.use(express.static(dist));
+// Los archivos dentro de /assets llevan hash en el nombre (Vite) y se cachean de forma inmutable.
+app.use('/assets', express.static(path.join(dist, 'assets'), { maxAge: '1y', immutable: true }));
+app.use(express.static(dist, { index: false }));
 app.use((req, res, next) => {
   if (tieneIndexCompilado && req.method === 'GET' && !req.path.startsWith('/api') && !req.path.startsWith('/socket.io')) {
+    res.setHeader('Cache-Control', 'no-cache');
     return res.sendFile(indexPath);
   }
   next();

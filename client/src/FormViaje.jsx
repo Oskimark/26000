@@ -72,19 +72,24 @@ const FormViaje = forwardRef(function FormViaje(
     }
   }, [moviles, movilId]);
 
-  // Sugerir nombre automáticamente si el teléfono ya tenía un nombre registrado previamente
+  // Sugerir nombre automáticamente si el teléfono ya tenía un nombre registrado previamente (con debounce)
   useEffect(() => {
     const limpioTel = telefono.replace(/\D/g, '');
-    if (!limpioTel || limpioTel.length < 4 || editadoManualRef.current) return;
+    if (!limpioTel || limpioTel.length < 4 || editadoManualRef.current || nombre) return undefined;
     let cancelado = false;
-    api(`/clientes/nombre?telefono=${limpioTel}`)
-      .then((res) => {
-        if (!cancelado && res?.nombre && !editadoManualRef.current && !nombre) {
-          setNombre(res.nombre);
-        }
-      })
-      .catch(() => {});
-    return () => { cancelado = true; };
+    const timer = setTimeout(() => {
+      api(`/clientes/nombre?telefono=${limpioTel}`)
+        .then((res) => {
+          if (!cancelado && res?.nombre && !editadoManualRef.current && !nombre) {
+            setNombre(res.nombre);
+          }
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
   }, [telefono, nombre]);
 
   const programado = hora.trim() !== '';

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, leerSesion, guardarSesion, onSesionExpirada, conectarSocket } from './api.js';
 import Login from './Login.jsx';
 import Recepcion from './Recepcion.jsx';
@@ -50,7 +50,10 @@ export default function App() {
       .catch(() => {});
   }, []);
 
+  const ultimoChequeoTurnoRef = useRef(0);
+
   const cargarTurnos = useCallback(() => {
+    ultimoChequeoTurnoRef.current = Date.now();
     api('/turnos/actual')
       .then((nuevo) => {
         setTurnos((prev) => {
@@ -78,9 +81,41 @@ export default function App() {
     cargarTurnos();
     s.on('turno', cargarTurnos);
     s.on('connect', cargarTurnos);
-    const intervalo = setInterval(cargarTurnos, 60_000);
+
+    // En lugar de consultar cada 60s, programamos un único chequeo en el próximo cruce 06:00 / 18:00
+    // y al volver a enfocar la pestaña si estuvo inactiva más de 5 minutos.
+    let timerCruce = null;
+    const programarCruceTurno = () => {
+      const ahora = new Date();
+      const proximo = new Date(ahora);
+      proximo.setSeconds(5, 0);
+      proximo.setMinutes(0);
+      if (ahora.getHours() < 6) {
+        proximo.setHours(6);
+      } else if (ahora.getHours() < 18) {
+        proximo.setHours(18);
+      } else {
+        proximo.setDate(proximo.getDate() + 1);
+        proximo.setHours(6);
+      }
+      const esperaMs = Math.max(60_000, proximo.getTime() - ahora.getTime());
+      timerCruce = setTimeout(() => {
+        cargarTurnos();
+        programarCruceTurno();
+      }, esperaMs);
+    };
+    programarCruceTurno();
+
+    const alCambiarVisibilidad = () => {
+      if (document.visibilityState === 'visible' && Date.now() - ultimoChequeoTurnoRef.current >= 5 * 60_000) {
+        cargarTurnos();
+      }
+    };
+    document.addEventListener('visibilitychange', alCambiarVisibilidad);
+
     return () => {
-      clearInterval(intervalo);
+      if (timerCruce) clearTimeout(timerCruce);
+      document.removeEventListener('visibilitychange', alCambiarVisibilidad);
       s.disconnect();
       setSocket(null);
     };

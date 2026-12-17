@@ -23,8 +23,17 @@ export const CampoDireccion = forwardRef(function CampoDireccion({ valor, onCamb
 
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }));
 
-  // Buscar sugerencias (con pequeña espera para no saturar mientras se tipea)
+  // Buscar sugerencias solo cuando el campo está abierto (evita consultas al montar o en cada dígito del teléfono)
   useEffect(() => {
+    const textoLimpio = valor.trim();
+    const telLimpio = String(telefono || '').replace(/\D/g, '');
+    if (!abierto || (!textoLimpio && telLimpio.length < 4)) {
+      if (!textoLimpio && !telLimpio) {
+        setSugerencias([]);
+        setIndice(-1);
+      }
+      return undefined;
+    }
     const id = ++pedido.current;
     const t = setTimeout(async () => {
       try {
@@ -35,9 +44,9 @@ export const CampoDireccion = forwardRef(function CampoDireccion({ valor, onCamb
         setIndice(lista.length ? 0 : -1);
         setNavegado(false);
       } catch { /* sin sugerencias */ }
-    }, valor ? 120 : 0);
+    }, textoLimpio ? 250 : 80);
     return () => clearTimeout(t);
-  }, [valor, telefono]);
+  }, [abierto, valor, telefono]);
 
   const resaltada = abierto && indice >= 0 ? sugerencias[indice] : null;
   // Texto "fantasma": lo que falta de la sugerencia si empieza con lo escrito

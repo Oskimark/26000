@@ -353,7 +353,32 @@ export async function obtenerHistorialViaje(viajeId, db = { query }) {
   return rows;
 }
 
-export async function obtenerConfiguracion(db = { query }) {
+// Cachés livianos en memoria para catálogos/configuración que casi nunca cambian.
+// Se invalidan de inmediato al modificar calles, configuración o turno.
+const DEFAULT_DB = { query };
+let cacheConfig = null;
+let cacheTurnoActual = null;
+let cacheCallesActivas = null;
+
+async function obtenerCallesActivas(db = DEFAULT_DB) {
+  const esDefault = db === DEFAULT_DB || db?.query === query;
+  if (esDefault && cacheCallesActivas) {
+    return cacheCallesActivas;
+  }
+  const { rows } = await db.query(
+    'SELECT id, nombre, nombre_normalizado, alias FROM calles WHERE activa = TRUE',
+  );
+  if (esDefault) {
+    cacheCallesActivas = rows;
+  }
+  return rows;
+}
+
+export async function obtenerConfiguracion(db = DEFAULT_DB) {
+  const esDefault = db === DEFAULT_DB || db?.query === query;
+  if (esDefault && cacheConfig) {
+    return cacheConfig;
+  }
   try {
     const { rows } = await db.query(
       `SELECT clave, valor FROM configuracion
@@ -363,17 +388,31 @@ export async function obtenerConfiguracion(db = { query }) {
     const min = Number(mapa.minutos_aviso_programado);
     const mostrarNombre = mapa.mostrar_nombre_recepcion !== 'false';
     const animacionTaxi = mapa.animacion_taxi_nuevo_viaje !== 'false';
-    return {
+    const resultado = {
       minutosAvisoProgramado: Number.isFinite(min) && min >= 0 ? min : 5,
       mostrarNombreRecepcion: mostrarNombre,
       animacionTaxiNuevoViaje: animacionTaxi,
     };
+    if (esDefault) {
+      cacheConfig = resultado;
+    }
+    return resultado;
   } catch {
     return { minutosAvisoProgramado: 5, mostrarNombreRecepcion: true, animacionTaxiNuevoViaje: true };
   }
 }
 
-export async function obtenerTurnoActual(db = { query }, ahora = new Date()) {
+export async function obtenerTurnoActual(db = DEFAULT_DB, ahora = new Date()) {
+  const esDefault = db === DEFAULT_DB || db?.query === query;
+  if (esDefault && cacheTurnoActual) {
+    const { inicio, fin } = rangoTurno(cacheTurnoActual);
+    const adelantadoMs = inicio.getTime() - ahora.getTime();
+    const atrasadoMs = ahora.getTime() - fin.getTime();
+    if (adelantadoMs <= 6 * 3600_000 && atrasadoMs <= 12 * 3600_000) {
+      return cacheTurnoActual;
+    }
+    cacheTurnoActual = null;
+  }
   try {
     const { rows } = await db.query(
       `SELECT clave, valor FROM configuracion WHERE clave IN ('turno_actual_fecha', 'turno_actual_tipo')`,
@@ -430,6 +469,7 @@ export async function obtenerTurnoActual(db = { query }, ahora = new Date()) {
         return corregido;
       }
 
+      if (esDefault) cacheTurnoActual = guardado;
       return guardado;
     }
   } catch {
@@ -452,6 +492,7 @@ export async function fijarTurnoActual(turno, db = { query }) {
      ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`,
     [turno.tipo],
   );
+  cacheTurnoActual = null;
   return turno;
 }
 
@@ -590,6 +631,7 @@ export async function actualizarConfiguracion(datos = {}) {
       [animar ? 'true' : 'false'],
     );
   }
+  cacheConfig = null;
   return obtenerConfiguracion();
 }
 
@@ -706,9 +748,7 @@ async function canonizarDireccionConCatalogo(client, texto) {
   const limpia = limpiarDireccion(texto);
   if (!limpia) return '';
   try {
-    const { rows: calles } = await client.query(
-      'SELECT id, nombre, nombre_normalizado, alias FROM calles WHERE activa = TRUE',
-    );
+    const calles = await obtenerCallesActivas();
     if (!calles.length) return limpia;
 
     const { numero, calle } = desglosarNumeroYCalle(limpia);
@@ -1948,9 +1988,7 @@ export async function sugerirDirecciones({ q, telefono, limite = 8 }) {
 
   if (!fragNorm) return historicas;
 
-  const { rows: callesActivas } = await query(
-    'SELECT id, nombre, nombre_normalizado, alias FROM calles WHERE activa = TRUE',
-  );
+  const callesActivas = await obtenerCallesActivas();
 
   const candidatos = [];
   const matchSitioDirecto = buscarSitioCompleto(calle, callesActivas);
@@ -2407,6 +2445,7 @@ export async function crearCalle({ nombre, alias = '' }) {
        RETURNING id, nombre, alias, activa, creado_en`,
       [limpioNombre, normNombre, limpioAlias, normAlias],
     );
+    cacheCallesActivas = null;
     return rows[0];
   } catch (err) {
     if (err.code === '23505') {
@@ -2417,7 +2456,7 @@ export async function crearCalle({ nombre, alias = '' }) {
 }
 
 export async function actualizarCalle(id, { nombre, alias, activa }) {
-  return transaccion(async (client) => {
+  const resultado = await transaccion(async (client) => {
     const { rows: actuales } = await client.query('SELECT * FROM calles WHERE id = $1 FOR UPDATE', [id]);
     const actual = actuales[0];
     if (!actual) throw new ErrorNegocio('Calle inexistente', 404);
@@ -2505,16 +2544,20 @@ export async function actualizarCalle(id, { nombre, alias, activa }) {
 
     return actualizada;
   });
+  cacheCallesActivas = null;
+  return resultado;
 }
 
 export async function eliminarCalle(id) {
   const { rows } = await query('DELETE FROM calles WHERE id = $1 RETURNING id, nombre', [id]);
   if (!rows[0]) throw new ErrorNegocio('Calle inexistente', 404);
+  cacheCallesActivas = null;
   return rows[0];
 }
 
 export async function restaurarCatalogoCalles() {
   const agregadas = await sembrarCallesIniciales();
+  cacheCallesActivas = null;
   const total = await listarCalles();
   return { agregadas, total: total.length };
 }

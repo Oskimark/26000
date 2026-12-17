@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Estadisticas from './Estadisticas.jsx';
 import { api, leerSesion } from './api.js';
 import { leerTema, guardarTema } from './tema.js';
@@ -452,6 +452,8 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
     }
   }, []);
 
+  const adminMontadoRef = useRef(false);
+
   useEffect(() => {
     cargarConfiguracion();
     cargarCalles();
@@ -460,13 +462,18 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
   }, [cargarConfiguracion, cargarCalles, cargarChoferes, cargarMoviles]);
 
   useEffect(() => {
+    // Evitar doble carga inmediata al montar (ya la realizó el efecto superior)
+    if (!adminMontadoRef.current) {
+      adminMontadoRef.current = true;
+      if (subtab === 'operadores') cargarOperadores();
+      return;
+    }
     if (subtab === 'choferes') cargarChoferes();
     else if (subtab === 'moviles') {
       cargarMoviles();
       cargarChoferes();
       if (mostrarHistorialMoviles) cargarHistorialMoviles();
     } else if (subtab === 'operadores') cargarOperadores();
-    else if (subtab === 'calles') cargarCalles(busquedaCalle);
     else if (subtab === 'configuracion') cargarConfiguracion();
   }, [
     subtab,
@@ -475,10 +482,22 @@ export default function Admin({ operadorId, esSuperAdmin = true, turnos = null, 
     cargarHistorialMoviles,
     mostrarHistorialMoviles,
     cargarOperadores,
-    cargarCalles,
-    busquedaCalle,
     cargarConfiguracion,
   ]);
+
+  // Debounce en la búsqueda de calles para no consultar la BD en cada letra
+  const busquedaCalleMontadaRef = useRef(false);
+  useEffect(() => {
+    if (subtab !== 'calles') return undefined;
+    if (!busquedaCalleMontadaRef.current) {
+      busquedaCalleMontadaRef.current = true;
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      cargarCalles(busquedaCalle);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [subtab, busquedaCalle, cargarCalles]);
 
   useEffect(() => {
     if (!socket) return undefined;
