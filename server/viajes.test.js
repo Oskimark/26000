@@ -291,3 +291,51 @@ test('Flujo completo del sistema de recepción de viajes', async () => {
 });
 
 
+
+test('Relevo de chofer: cada viaje conserva inalterable su móvil y su chofer', async () => {
+  const { token } = await req('/login', { method: 'POST', body: { usuario: 'admin', password: 'admin' } });
+  const { actual: t } = await req('/turnos/actual', { token });
+  const sufijo = Date.now();
+
+  const choferA = await req('/choferes', { token, method: 'POST', body: { nombre: `Chofer Saliente ${sufijo}` } });
+  const choferB = await req('/choferes', { token, method: 'POST', body: { nombre: `Chofer Entrante ${sufijo}` } });
+  const movil = await req('/moviles', { token, method: 'POST', body: { nombre: `MOVIL_RELEVO_${sufijo}` } });
+  const asignar = (choferId) =>
+    req(`/turnos/${t.fecha}/${t.tipo}/moviles/${movil.id}`, { token, method: 'PUT', body: { choferId, activo: true } });
+
+  // El chofer A trabaja con el coche y hace dos viajes
+  await asignar(choferA.id);
+  const viajeA1 = await req('/viajes', { token, method: 'POST', body: { direccion: 'Relevo uno', movilId: movil.id } });
+  const viajeA2 = await req('/viajes', { token, method: 'POST', body: { direccion: 'Relevo dos', movilId: movil.id } });
+  assert.equal(viajeA1.chofer, choferA.nombre);
+
+  // RELEVO: el mismo coche pasa al chofer B
+  await asignar(choferB.id);
+  const viajeB = await req('/viajes', { token, method: 'POST', body: { direccion: 'Relevo tres', movilId: movil.id } });
+  assert.equal(viajeB.chofer_id, choferB.id, 'El viaje nuevo debe quedar con el chofer entrante');
+
+  for (const v of [viajeA1, viajeA2]) {
+    const guardado = await req(`/viajes/${v.id}`, { token });
+    assert.equal(guardado.movil_id, movil.id);
+    assert.equal(guardado.chofer_id, choferA.id, 'Los viajes previos al relevo siguen con el chofer saliente');
+    assert.equal(guardado.chofer, choferA.nombre);
+  }
+
+  // Guardar la ficha de un viaje viejo sin tocar móvil ni chofer no debe reasignarlo
+  const ficha = await req(`/viajes/${viajeA1.id}`, {
+    token,
+    method: 'PUT',
+    body: { direccion: viajeA1.direccion, movilId: viajeA1.movil_id, choferId: viajeA1.chofer_id },
+  });
+  assert.equal(ficha.viaje.chofer_id, choferA.id);
+
+  // Renombrar o eliminar al chofer saliente tampoco debe alterar lo ya registrado
+  await req(`/choferes/${choferA.id}`, { token, method: 'PUT', body: { nombre: 'NOMBRE CAMBIADO', activo: true } });
+  assert.equal((await req(`/viajes/${viajeA1.id}`, { token })).chofer, `Chofer Saliente ${sufijo}`);
+  await req(`/choferes/${choferA.id}`, { token, method: 'DELETE' });
+  assert.equal((await req(`/viajes/${viajeA1.id}`, { token })).chofer, `Chofer Saliente ${sufijo}`);
+
+  // Renombrar el móvil conserva el nombre con que se registró el viaje
+  await req(`/moviles/${movil.id}`, { token, method: 'PUT', body: { nombre: `RENOMBRADO_${sufijo}`, activo: true } });
+  assert.equal((await req(`/viajes/${viajeA2.id}`, { token })).movil, `MOVIL_RELEVO_${sufijo}`);
+});

@@ -290,8 +290,8 @@ const SELECT_VIAJE = `
   SELECT v.id, v.numero,
          CASE WHEN v.numero IS NULL THEN NULL ELSE v.tipo_turno || lpad(v.numero::text, 3, '0') END AS numero_formateado,
          v.telefono, v.nombre_cliente, v.direccion_id, d.texto AS direccion,
-         v.movil_id, m.nombre AS movil,
-         v.chofer_id, c.nombre AS chofer,
+         v.movil_id, COALESCE(v.movil_nombre, m.nombre) AS movil,
+         v.chofer_id, COALESCE(v.chofer_nombre, c.nombre) AS chofer,
          v.operador_id, o.nombre AS operador,
          v.hora_toma, v.programado, v.hora_programada, v.hora_ejecucion,
          v.hora_asignacion, v.asignado_por, oa.nombre AS asignado_por_nombre,
@@ -1398,6 +1398,8 @@ export async function asignarMovil(viajeId, movilId, operadorId) {
         `UPDATE viajes
          SET movil_id = NULL,
              chofer_id = NULL,
+             movil_nombre = NULL,
+             chofer_nombre = NULL,
              hora_asignacion = NULL,
              hora_fin = NULL,
              asignado_por = NULL,
@@ -1450,6 +1452,7 @@ export async function asignarChofer(viajeId, choferId, operadorId) {
       await client.query(
         `UPDATE viajes
          SET chofer_id = NULL,
+             chofer_nombre = NULL,
              hora_asignacion = NULL,
              hora_fin = NULL,
              asignado_por = NULL,
@@ -1785,6 +1788,8 @@ export async function editarFichaViaje(viajeId, datos, operadorId, ahora = new D
            direccion_id = $3,
            movil_id = $4,
            chofer_id = $5,
+           movil_nombre = CASE WHEN $4::int IS NULL THEN NULL ELSE movil_nombre END,
+           chofer_nombre = CASE WHEN $5::int IS NULL THEN NULL ELSE chofer_nombre END,
            hora_asignacion = $6,
            hora_fin = $6,
            asignado_por = $7,
@@ -2176,7 +2181,7 @@ export async function buscarViajesClientes(filtros = {}) {
   } else if (filtros.movil && String(filtros.movil).trim()) {
     const mEsc = String(filtros.movil).trim().slice(0, 100).replace(/[%_\\]/g, '\\$&');
     const p = addParam(`%${mEsc}%`);
-    condiciones.push(`m.nombre ILIKE ${p}`);
+    condiciones.push(`COALESCE(v.movil_nombre, m.nombre) ILIKE ${p}`);
   }
 
   if (filtros.choferId) {
@@ -2185,7 +2190,7 @@ export async function buscarViajesClientes(filtros = {}) {
   } else if (filtros.chofer && String(filtros.chofer).trim()) {
     const chEsc = String(filtros.chofer).trim().slice(0, 100).replace(/[%_\\]/g, '\\$&');
     const p = addParam(`%${chEsc}%`);
-    condiciones.push(`(c.nombre ILIKE ${p} OR m.nombre ILIKE ${p})`);
+    condiciones.push(`(COALESCE(v.chofer_nombre, c.nombre) ILIKE ${p} OR COALESCE(v.movil_nombre, m.nombre) ILIKE ${p})`);
   }
 
   if (filtros.operador && String(filtros.operador).trim()) {

@@ -240,7 +240,10 @@ export function CeldaMovil({ viaje, moviles = [], editable, puedeAsignar = true,
         >
           <option value="">Sin asignar</option>
           {opciones.map((m) => {
-            const choferOpc = limpiarMovilDeNombreChofer(m.chofer);
+            // El móvil ya guardado en el viaje conserva SU chofer histórico; el chofer actual del coche
+            // (que pudo cambiar por un relevo) solo se muestra en las demás opciones disponibles.
+            const nombreChofer = m.id === viaje.movil_id ? viaje.chofer : m.chofer;
+            const choferOpc = limpiarMovilDeNombreChofer(nombreChofer);
             return (
               <option key={m.id} value={m.id}>
                 {m.nombre}{choferOpc ? ` · ${choferOpc}` : ''}

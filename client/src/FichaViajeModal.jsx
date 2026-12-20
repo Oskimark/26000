@@ -386,6 +386,9 @@ export default function FichaViajeModal({
                       setMovilId(val);
                       if (!val) {
                         setChoferId('');
+                      } else if (String(val) === String(viaje.movil_id ?? '')) {
+                        // Volvió al móvil original del viaje: conserva el chofer histórico registrado
+                        setChoferId(viaje.chofer_id ?? '');
                       } else {
                         const encontrado = todosMoviles.find((m) => String(m.id) === String(val));
                         if (encontrado) {
@@ -396,7 +399,9 @@ export default function FichaViajeModal({
                   >
                     <option value="">Sin asignar</option>
                     {todosMoviles.map((m) => {
-                      const choferLimpio = limpiarMovilDeNombreChofer(m.chofer);
+                      // El móvil registrado en este viaje muestra SU chofer histórico, no el actual del coche
+                      const nombreChofer = m.id === viaje.movil_id ? viaje.chofer : m.chofer;
+                      const choferLimpio = limpiarMovilDeNombreChofer(nombreChofer);
                       return (
                         <option key={m.id} value={m.id}>
                           {m.nombre}{choferLimpio ? ` · ${choferLimpio}` : ''}

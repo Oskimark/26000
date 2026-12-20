@@ -114,6 +114,36 @@ ALTER TABLE viajes ADD COLUMN IF NOT EXISTS repetir_dias TEXT NOT NULL DEFAULT '
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS repetir_hora TEXT NOT NULL DEFAULT '';
 ALTER TABLE viajes ADD COLUMN IF NOT EXISTS viaje_origen_id INTEGER REFERENCES viajes(id) ON DELETE SET NULL;
 
+-- Registro inmutable de la unidad que hizo cada viaje: además de los ids, cada viaje guarda el NOMBRE
+-- del móvil y del chofer vigentes en el momento de la asignación. Así el historial no cambia si luego
+-- el coche pasa a otro chofer (relevo), se renombra o se elimina el móvil/chofer.
+ALTER TABLE viajes ADD COLUMN IF NOT EXISTS movil_nombre TEXT;
+ALTER TABLE viajes ADD COLUMN IF NOT EXISTS chofer_nombre TEXT;
+
+CREATE OR REPLACE FUNCTION fn_viajes_snapshot_unidad() RETURNS trigger AS $$
+BEGIN
+  -- Solo se (re)captura el nombre cuando se asigna/cambia el id; nunca por cambios posteriores en choferes/moviles.
+  IF NEW.chofer_id IS NOT NULL
+     AND (TG_OP = 'INSERT' OR NEW.chofer_id IS DISTINCT FROM OLD.chofer_id OR NEW.chofer_nombre IS NULL) THEN
+    SELECT nombre INTO NEW.chofer_nombre FROM choferes WHERE id = NEW.chofer_id;
+  END IF;
+  IF NEW.movil_id IS NOT NULL
+     AND (TG_OP = 'INSERT' OR NEW.movil_id IS DISTINCT FROM OLD.movil_id OR NEW.movil_nombre IS NULL) THEN
+    SELECT nombre INTO NEW.movil_nombre FROM moviles WHERE id = NEW.movil_id;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_viajes_snapshot_unidad ON viajes;
+CREATE TRIGGER trg_viajes_snapshot_unidad
+  BEFORE INSERT OR UPDATE OF movil_id, chofer_id ON viajes
+  FOR EACH ROW EXECUTE FUNCTION fn_viajes_snapshot_unidad();
+
+-- Completa los viajes anteriores a este cambio con los nombres actuales (mejor dato disponible).
+UPDATE viajes v SET chofer_nombre = c.nombre FROM choferes c WHERE c.id = v.chofer_id AND v.chofer_nombre IS NULL;
+UPDATE viajes v SET movil_nombre = m.nombre FROM moviles m WHERE m.id = v.movil_id AND v.movil_nombre IS NULL;
+
 CREATE INDEX IF NOT EXISTS idx_viajes_turno ON viajes (fecha_turno, tipo_turno);
 CREATE INDEX IF NOT EXISTS idx_viajes_movil ON viajes (movil_id);
 CREATE INDEX IF NOT EXISTS idx_viajes_chofer ON viajes (chofer_id) WHERE chofer_id IS NOT NULL;
